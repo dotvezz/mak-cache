@@ -32,9 +32,9 @@ func (cs *CacheStatus) String() string {
 	if cs.Collapsed {
 		parts = append(parts, "collapsed")
 	}
+
 	if cs.Hit {
-		sec := int(math.Round(cs.TTL.Seconds()))
-		parts = append(parts, "hit", "ttl="+strconv.Itoa(sec), "key="+cs.Key)
+		parts = append(parts, "hit", "key="+cs.Key)
 	} else {
 		var reason string
 		switch {
@@ -59,9 +59,15 @@ func (cs *CacheStatus) String() string {
 			parts = append(parts, "fwd-status="+strconv.Itoa(cs.FwdStatus))
 		}
 	}
+
 	if cs.Stored {
 		parts = append(parts, "stored", "key="+cs.Key)
 	}
+
+	if cs.TTL != 0 {
+		parts = append(parts, "ttl="+strconv.Itoa(int(math.Round(cs.TTL.Seconds()))))
+	}
+
 	if cs.Detail != "" {
 		parts = append(parts, "detail="+cs.Detail)
 	}
