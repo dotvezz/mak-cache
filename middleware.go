@@ -212,6 +212,13 @@ func (m *Middleware) canBackgroundRefresh(respCC headers.CacheControl, entry *ca
 	return !m.Refresh.Disable && entry.Expires.Add(maxStale).After(requestTime)
 }
 
+func bypass(w http.ResponseWriter, r *http.Request, next http.Handler, cacheStatus *headers.CacheStatus) {
+	cacheStatus.FwdBypass = true
+	w.Header().Add("Cache-Status", cacheStatus.String())
+	next.ServeHTTP(w, r)
+	return
+}
+
 func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	cacheStatus := new(headers.CacheStatus)
 	var err error
@@ -256,9 +263,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	}
 
 	if !m.Config.Headers.OverrideClientCacheControl && !reqCC.Cacheable(false) {
-		cacheStatus.FwdBypass = true
-		w.Header().Add("Cache-Status", cacheStatus.String())
-		next.ServeHTTP(w, r)
+		bypass(w, r, next, cacheStatus)
 		return
 	}
 
@@ -286,7 +291,6 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		m.handleAndInvalidate(w, r, cacheStatus, next)
 		return
 	} else if !found {
-		// Miss
 		cacheStatus.FwdURIMiss = true
 		err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, nil)
 		if err != nil {
@@ -302,9 +306,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	}
 
 	if slices.Contains(meta.Vary, "*") || !respCC.Cacheable(true) {
-		cacheStatus.FwdBypass = true
-		w.Header().Add("Cache-Status", cacheStatus.String())
-		next.ServeHTTP(w, r)
+		bypass(w, r, next, cacheStatus)
 		return
 	}
 

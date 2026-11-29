@@ -14,12 +14,11 @@ func TestCacheStatus_String(t *testing.T) {
 		{
 			name: "hit status",
 			cs: CacheStatus{
-				Hit:    true,
-				TTL:    10 * time.Second,
-				Key:    "abc123key",
-				Stored: true,
+				Hit: true,
+				TTL: 10 * time.Second,
+				Key: "abc123key",
 			},
-			want: "github.com/dotvezz/mak-cache; hit; ttl=10; key=abc123key; stored; key=abc123key",
+			want: "github.com/dotvezz/mak-cache; hit; key=abc123key; ttl=10",
 		},
 		{
 			name: "forward uri-miss status",
@@ -74,7 +73,7 @@ func TestCacheStatus_String(t *testing.T) {
 		{
 			name: "collapsed request with detail",
 			cs: CacheStatus{
-				Collapsed: true,
+				Collapsed:  true,
 				FwdURIMiss: true,
 				Detail:     "coalesced-singleflight",
 			},

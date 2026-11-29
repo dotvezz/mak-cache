@@ -73,7 +73,7 @@ func (m *Middleware) processResponseHeaders(reqH, respH http.Header, md *cache.M
 			return respCC.Cacheable(true)
 		}
 
-		// Only allow caching authorized requests if explicitly allowed in response Cache-Control
+		// Only allow storing authorized requests if explicitly allowed in response Cache-Control
 		// RFC 9211 Sec 3.5
 		if reqH.Get("Authorization") != "" && !respCC.MustRevalidate && !respCC.Public && respCC.SMaxAge == nil {
 			return false
@@ -135,6 +135,53 @@ func (m *Middleware) setEtag(resp http.ResponseWriter, entry *cache.Entry) {
 	}
 }
 
+type fwdResult struct {
+	stored bool
+	entry  *cache.Entry
+}
+
+func (m *Middleware) singleFlightFwd(r, rc *http.Request, w http.ResponseWriter, next http.Handler, requestTime time.Time, key string) func() (any, error) {
+	return func() (any, error) {
+		var res fwdResult
+		newCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), m.Forward.ResolveForwardTimeout())
+		defer cancel()
+		r2 := r.WithContext(newCtx)
+		entry, err := m.fwdUpstream(w, r2, next)
+
+		if err != nil {
+			return res, err
+		}
+
+		md := cache.Metadata{
+			Date:    requestTime,
+			Expires: requestTime.Add(m.Timing.TTL), // Default, may be overridden in m.processResponseHeaders
+		}
+
+		cacheable := m.processResponseHeaders(rc.Header, w.Header(), &md, entry.Status)
+
+		// Setting metadata after processResponseHeaders because of side-effects in there.
+		// TODO: Clean that up
+		entry.Metadata = md
+
+		if cacheable {
+			if !m.ETag.Disable {
+				m.setEtag(w, entry)
+			}
+
+			keyWithVary := cache.GenerateKey(rc, m.Key, md.Vary)
+			md.Linked = append(md.Linked, keyWithVary)
+			res.stored = m.setEntry(newCtx, keyWithVary, entry) == nil
+			err = nil
+		}
+		res.entry = entry
+
+		// Set metadata regardless of entry storeability/cacheability
+		_ = m.setMetadata(newCtx, key, &md)
+
+		return res, err
+	}
+}
+
 func (m *Middleware) forward(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -153,46 +200,13 @@ func (m *Middleware) forward(
 	// response has a Vary header and we need to regenerate a key.
 	// Because we're living in a middleware, and upstream handlers may mutate the request, the original value of r
 	// is not safe for reuse.
-	rClone := r.Clone(r.Context())
-
+	rc := r.Clone(r.Context())
 	oneShot := responses.NewOneShot(w)
-
-	doCh := m.fwdSingleflight.DoChan(cacheStatus.Key, func() (any, error) {
-		newCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), m.Forward.ResolveForwardTimeout())
-		defer cancel()
-		r = r.WithContext(newCtx)
-		innerEntry, err := m.fwdUpstream(oneShot, r, next)
-		if err != nil {
-			return nil, err
-		}
-
-		md := &cache.Metadata{
-			Date:    requestTime,
-			Expires: requestTime.Add(m.Timing.TTL),
-		}
-
-		cacheable := m.processResponseHeaders(rClone.Header, oneShot.Header(), md, innerEntry.Status)
-
-		innerEntry.Metadata = *md
-		if cacheable {
-			if !m.ETag.Disable {
-				m.setEtag(oneShot, innerEntry)
-			}
-
-			keyWithVary := cache.GenerateKey(rClone, m.Key, md.Vary)
-			md.Linked = append(md.Linked, keyWithVary)
-			err = m.setEntry(r.Context(), keyWithVary, innerEntry)
-			cacheStatus.Stored = err == nil
-		}
-
-		// Set metadata regardless of entry storeability/cacheability
-		_ = m.setMetadata(r.Context(), cacheStatus.Key, md)
-
-		return innerEntry, nil
-	})
 
 	var err error
 	var respE *cache.Entry
+
+	doCh := m.fwdSingleflight.DoChan(cacheStatus.Key, m.singleFlightFwd(r, rc, oneShot, next, requestTime, cacheStatus.Key))
 
 	select {
 	case <-r.Context().Done():
@@ -200,10 +214,39 @@ func (m *Middleware) forward(
 		return nil
 	case res := <-doCh:
 		err = res.Err
-		if res.Val != nil {
-			respE = res.Val.(*cache.Entry)
+
+		cacheStatus.Stored = res.Val.(fwdResult).stored
+		respE = res.Val.(fwdResult).entry
+
+		if cacheStatus.Stored && respE != nil {
+			cacheStatus.TTL = respE.Expires.Sub(requestTime)
 		}
 		cacheStatus.Collapsed = res.Shared
+	}
+
+	if respE != nil && respE.Vary != nil {
+		// If the response has a Vary header, we need to generate a new key with that incorporated
+		// For now, we're retrying the request with the new key.
+		// TODO: Avoid retrying the request if we already have a compatible response
+		r = rc.Clone(r.Context())
+		cacheStatus.Key = cache.GenerateKey(r, m.Key, respE.Vary)
+		doCh = m.fwdSingleflight.DoChan(cacheStatus.Key, m.singleFlightFwd(r, rc, oneShot, next, requestTime, cacheStatus.Key))
+
+		select {
+		case <-r.Context().Done():
+			oneShot.WriteHeader(http.StatusGatewayTimeout)
+			return nil
+		case res := <-doCh:
+			err = res.Err
+
+			cacheStatus.Stored = res.Val.(fwdResult).stored
+			respE = res.Val.(fwdResult).entry
+
+			if cacheStatus.Stored && respE != nil {
+				cacheStatus.TTL = respE.Expires.Sub(requestTime)
+			}
+			cacheStatus.Collapsed = res.Shared
+		}
 	}
 
 	if entry != nil && respE != nil && isStaleEligibleErrorStatus(respE.Status) {

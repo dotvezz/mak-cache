@@ -173,9 +173,6 @@ func (cc *CacheControl) Directives() (ds []string) {
 }
 
 func (cc *CacheControl) Cacheable(isResponse bool) bool {
-	if isResponse {
-		return !(cc.NoStore || cc.Private)
-	}
-
-	return !(cc.NoStore || cc.NoCache)
+	return isResponse && !(cc.NoStore || cc.Private) ||
+		!isResponse && !(cc.NoStore || cc.NoCache)
 }
