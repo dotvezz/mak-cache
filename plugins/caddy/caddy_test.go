@@ -11,9 +11,6 @@ import (
 
 func TestParseFromCustomHelper(t *testing.T) {
 	input := `cache {
-		headers {
-			ignore_vary header1 header2
-		}
 		timing {
 			ttl 10s
 			max_stale 5m
@@ -56,12 +53,6 @@ func TestParseFromCustomHelper(t *testing.T) {
 	err := parseFromCustomHelper(d, &cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Verify IgnoreVery
-	expectedVary := []string{"header1", "header2"}
-	if !reflect.DeepEqual(cfg.Headers.IgnoreVary, expectedVary) {
-		t.Errorf("expected Headers.IgnoreVary %v, got %v", expectedVary, cfg.Headers.IgnoreVary)
 	}
 
 	// Verify Timing

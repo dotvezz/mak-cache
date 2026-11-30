@@ -39,10 +39,10 @@ type Middleware struct {
 	metadataStorage storage.Provider[*cache.Metadata]
 	entryStorage    storage.Provider[*cache.Entry]
 
-	fwdSingleflight   *singleflight.Group
-	revalSingleFlight *singleflight.Group
-	metadSingleflight *singleflight.Group
-	entrySingleflight *singleflight.Group
+	fwdSingleflightGroup        *singleflight.Group
+	revalidateSingleFlightGroup *singleflight.Group
+	metadataSingleFlightGroup   *singleflight.Group
+	entrySingleFlightGroup      *singleflight.Group
 }
 
 type options struct {
@@ -94,10 +94,10 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 		Logger: o.logger,
 		Config: o.config,
 
-		fwdSingleflight:   new(singleflight.Group),
-		revalSingleFlight: new(singleflight.Group),
-		metadSingleflight: new(singleflight.Group),
-		entrySingleflight: new(singleflight.Group),
+		fwdSingleflightGroup:        new(singleflight.Group),
+		revalidateSingleFlightGroup: new(singleflight.Group),
+		metadataSingleFlightGroup:   new(singleflight.Group),
+		entrySingleFlightGroup:      new(singleflight.Group),
 	}
 
 	if p, ok := storage.SharedStorageProviders[o.configKey]; ok && p != nil {
@@ -245,6 +245,8 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 
 	requestTime := now()
 
+	headers.CanonicalizeRequest(r.Header)
+
 	reqCC := headers.CacheControl{}
 	{
 		cc := r.Header.Values("Cache-Control")
@@ -267,10 +269,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		return
 	}
 
-	headers.CanonicalizeRequest(r.Header)
 	cacheStatus.Key = cache.GenerateKey(r, m.Key, nil)
 
-	doCh := m.metadSingleflight.DoChan(cacheStatus.Key, func() (any, error) {
+	doCh := m.metadataSingleFlightGroup.DoChan(cacheStatus.Key, func() (any, error) {
 		return m.getMetadata(context.WithoutCancel(r.Context()), cacheStatus.Key), nil
 	})
 
@@ -292,7 +293,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		return
 	} else if !found {
 		cacheStatus.FwdURIMiss = true
-		err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, nil)
+		err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, nil, nil)
 		if err != nil {
 			m.Error("ServeHTTP", slog.String("error", err.Error()))
 		}
@@ -316,7 +317,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 
 	var entry *cache.Entry
 
-	entryCh := m.entrySingleflight.DoChan(cacheStatus.Key, func() (any, error) {
+	entryCh := m.entrySingleFlightGroup.DoChan(cacheStatus.Key, func() (any, error) {
 		return m.getEntry(context.WithoutCancel(r.Context()), cacheStatus.Key), nil
 	})
 
@@ -333,7 +334,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 			// headers, therefore FwdVaryMiss
 			cacheStatus.FwdVaryMiss = true
 		}
-		err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, nil)
+		err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, nil, meta)
 		if err != nil {
 			m.Error("ServeHTTP", slog.String("error", err.Error()))
 		}
@@ -362,7 +363,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 			m.backgroundRefresh(r, meta, entry, cacheStatus, requestTime, next)
 		} else {
 			cacheStatus.FwdStale = true
-			err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, entry)
+			err = m.forward(w, r, cacheStatus, reqCC, requestTime, next, entry, meta)
 			if err != nil {
 				m.Error("ServeHTTP", slog.String("error", err.Error()))
 			}

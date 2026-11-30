@@ -21,7 +21,7 @@ func (m *Middleware) revalidate(w http.ResponseWriter, r *http.Request, meta *ca
 
 	var notModified any
 
-	doCh := m.revalSingleFlight.DoChan(cacheStatus.Key, func() (any, error) {
+	doCh := m.revalidateSingleFlightGroup.DoChan(cacheStatus.Key, func() (any, error) {
 		ifNoneMatch := headers.IfNoneMatch{}
 		ifNoneMatch.FromHeaders(r.Header["If-None-Match"])
 
@@ -44,10 +44,10 @@ func (m *Middleware) revalidate(w http.ResponseWriter, r *http.Request, meta *ca
 				}
 
 				meta.Date = requestTime
-				err = m.updateMetadata(r.Context(), cache.GenerateKey(rClone, m.Config.Key, nil), meta)
+				err = m.updateMetadata(r.Context(), cacheStatus.Key, meta)
 
 				entry.Date = requestTime
-				entry.Expires = requestTime.Add(time.Duration(m.Timing.TTL))
+				entry.Expires = requestTime.Add(m.Timing.TTL)
 				entry.Metadata = *meta
 				err = m.updateEntry(r.Context(), cacheStatus.Key, entry)
 				return true, err

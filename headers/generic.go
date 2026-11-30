@@ -30,6 +30,10 @@ func (h *Generic) String() string {
 	return strings.Join(h.vals, ", ")
 }
 
+func (h *Generic) Vals() []string {
+	return h.vals
+}
+
 func (h *Generic) FromHeaders(v []string) {
 	h.vals = v
 	for i := range h.vals {

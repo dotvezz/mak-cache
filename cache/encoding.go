@@ -282,7 +282,7 @@ func (m *Metadata) MarshalTo(buf Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	err = encodeStringSlice(buf, m.Linked)
+	err = encodeStringSlice(buf, m.Variants)
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (m *Metadata) Unmarshal(r Reader) (err error) {
 	if err != nil {
 		return err
 	}
-	m.Linked, err = decodeStringSlice(r)
+	m.Variants, err = decodeStringSlice(r)
 	if err != nil {
 		return err
 	}

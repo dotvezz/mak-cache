@@ -9,6 +9,7 @@ type AcceptEncoding struct {
 	Sorted
 }
 
+// acceptEncodingRank is the order of preference for accept-encoding values.
 var acceptEncodingRank = []string{
 	"dcz",
 	"zstd",

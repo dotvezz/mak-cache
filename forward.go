@@ -3,7 +3,6 @@ package mak
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -102,7 +101,7 @@ func (m *Middleware) processResponseHeaders(reqH, respH http.Header, md *cache.M
 	// Not cacheable if Vary contains "*"
 	vary := headers.Vary{}
 	vary.FromHeaders(respH.Values("Vary"))
-	md.Vary = vary.ValsWithout(m.Headers.IgnoreVary)
+	md.Vary = vary.Vals()
 	if slices.Contains(md.Vary, "*") {
 		return false
 	}
@@ -135,53 +134,6 @@ func (m *Middleware) setEtag(resp http.ResponseWriter, entry *cache.Entry) {
 	}
 }
 
-type fwdResult struct {
-	stored bool
-	entry  *cache.Entry
-}
-
-func (m *Middleware) singleFlightFwd(r, rc *http.Request, w http.ResponseWriter, next http.Handler, requestTime time.Time, key string) func() (any, error) {
-	return func() (any, error) {
-		var res fwdResult
-		newCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), m.Forward.ResolveForwardTimeout())
-		defer cancel()
-		r2 := r.WithContext(newCtx)
-		entry, err := m.fwdUpstream(w, r2, next)
-
-		if err != nil {
-			return res, err
-		}
-
-		md := cache.Metadata{
-			Date:    requestTime,
-			Expires: requestTime.Add(m.Timing.TTL), // Default, may be overridden in m.processResponseHeaders
-		}
-
-		cacheable := m.processResponseHeaders(rc.Header, w.Header(), &md, entry.Status)
-
-		// Setting metadata after processResponseHeaders because of side-effects in there.
-		// TODO: Clean that up
-		entry.Metadata = md
-
-		if cacheable {
-			if !m.ETag.Disable {
-				m.setEtag(w, entry)
-			}
-
-			keyWithVary := cache.GenerateKey(rc, m.Key, md.Vary)
-			md.Linked = append(md.Linked, keyWithVary)
-			res.stored = m.setEntry(newCtx, keyWithVary, entry) == nil
-			err = nil
-		}
-		res.entry = entry
-
-		// Set metadata regardless of entry storeability/cacheability
-		_ = m.setMetadata(newCtx, key, &md)
-
-		return res, err
-	}
-}
-
 func (m *Middleware) forward(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -190,6 +142,7 @@ func (m *Middleware) forward(
 	requestTime time.Time,
 	next http.Handler,
 	entry *cache.Entry,
+	meta *cache.Metadata,
 ) error {
 	// Even if we're handling a conditional request, if we're forwarding then we want to attempt to cache the full
 	// response instead of just passing the possible 304 down.
@@ -206,47 +159,36 @@ func (m *Middleware) forward(
 	var err error
 	var respE *cache.Entry
 
-	doCh := m.fwdSingleflight.DoChan(cacheStatus.Key, m.singleFlightFwd(r, rc, oneShot, next, requestTime, cacheStatus.Key))
-
-	select {
-	case <-r.Context().Done():
-		oneShot.WriteHeader(http.StatusGatewayTimeout)
-		return nil
-	case res := <-doCh:
-		err = res.Err
-
-		cacheStatus.Stored = res.Val.(fwdResult).stored
-		respE = res.Val.(fwdResult).entry
-
-		if cacheStatus.Stored && respE != nil {
-			cacheStatus.TTL = respE.Expires.Sub(requestTime)
-		}
-		cacheStatus.Collapsed = res.Shared
+	if meta == nil {
+		meta = &cache.Metadata{}
 	}
 
-	if respE != nil && respE.Vary != nil {
+	meta.Date = requestTime
+	meta.Expires = requestTime.Add(m.Timing.TTL) // Default, may be overridden in m.processResponseHeaders
+
+	res := m.forwardSingleFlight(r, rc, oneShot, next, requestTime, meta, cacheStatus.Key)
+
+	respE = res.entry
+	cacheStatus.Collapsed = res.collapsed
+	cacheStatus.Stored = res.stored
+	cacheStatus.TTL = res.ttl
+
+	if cacheStatus.Collapsed && respE != nil && respE.Vary != nil {
 		// If the response has a Vary header, we need to generate a new key with that incorporated
 		// For now, we're retrying the request with the new key.
-		// TODO: Avoid retrying the request if we already have a compatible response
 		r = rc.Clone(r.Context())
-		cacheStatus.Key = cache.GenerateKey(r, m.Key, respE.Vary)
-		doCh = m.fwdSingleflight.DoChan(cacheStatus.Key, m.singleFlightFwd(r, rc, oneShot, next, requestTime, cacheStatus.Key))
 
-		select {
-		case <-r.Context().Done():
-			oneShot.WriteHeader(http.StatusGatewayTimeout)
-			return nil
-		case res := <-doCh:
-			err = res.Err
+		keyWithVary := cache.GenerateKey(r, m.Key, respE.Vary)
+		if keyWithVary != cacheStatus.Key {
+			res = m.forwardSingleFlight(r, rc, oneShot, next, requestTime, meta, keyWithVary)
 
-			cacheStatus.Stored = res.Val.(fwdResult).stored
-			respE = res.Val.(fwdResult).entry
-
-			if cacheStatus.Stored && respE != nil {
-				cacheStatus.TTL = respE.Expires.Sub(requestTime)
-			}
-			cacheStatus.Collapsed = res.Shared
+			respE = res.entry
+			cacheStatus.Collapsed = res.collapsed
+			cacheStatus.Stored = res.stored
+			cacheStatus.TTL = res.ttl
+			cacheStatus.Key = keyWithVary
 		}
+
 	}
 
 	if entry != nil && respE != nil && isStaleEligibleErrorStatus(respE.Status) {
@@ -265,26 +207,22 @@ func (m *Middleware) forward(
 		}
 	}
 
-	if err != nil {
+	if respE == nil {
+		// If there's no response entry, it may have just not been storable. Write the upstream response to the client.
 		oneShot.Header().Set("Cache-Status", cacheStatus.String())
 		_ = oneShot.Fire()
-		if !errors.Is(err, errNotBuffered) {
-			cacheStatus.FwdStatus = oneShot.Status()
-			return err
+	} else {
+		oneShot.WriteHeader(respE.Status)
+
+		_, err = oneShot.Write(respE.Body)
+		cacheStatus.FwdStatus = respE.Status
+		w.Header().Set("Cache-Status", cacheStatus.String())
+		if err != nil {
+			m.Error("forward",
+				slog.String("description", "error writing response body"),
+				slog.String("err", err.Error()),
+			)
 		}
-		return nil
-	}
-
-	oneShot.WriteHeader(respE.Status)
-
-	_, err = oneShot.Write(respE.Body)
-	cacheStatus.FwdStatus = respE.Status
-	w.Header().Set("Cache-Status", cacheStatus.String())
-	if err != nil {
-		m.Error("forward",
-			slog.String("description", "error writing response body"),
-			slog.String("err", err.Error()),
-		)
 	}
 
 	err = oneShot.Fire()

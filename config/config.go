@@ -288,10 +288,6 @@ type ForwardConfig struct {
 }
 
 type HeadersConfig struct {
-	// IgnoreVary specifies a list of headers to ignore when generating the cache key.
-	// By default, no Vary headers are ignored.
-	IgnoreVary []string `json:"ignore_vary" yaml:"ignore_vary"`
-
 	// OverrideOriginCacheControl sets the handler to override origin Cache-Control header directives with configured
 	// values if there are any conflicts, applying configured cache and timing settings even if the origin requests
 	// otherwise.

@@ -159,8 +159,6 @@ func parseFromCustomHelper(h caddyfileHelper, c *config.Config) (err error) {
 			for h.NextBlock(nesting) {
 				subKey := h.Val()
 				switch subKey {
-				case "ignore_vary":
-					c.Headers.IgnoreVary = h.RemainingArgs()
 				case "override_origin_cache_control":
 					c.Headers.OverrideOriginCacheControl, err = parseBoolArg(h)
 					if err != nil {

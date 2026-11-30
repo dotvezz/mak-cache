@@ -28,12 +28,12 @@ func (m *Middleware) handleAndInvalidate(w http.ResponseWriter, r *http.Request,
 		}
 
 		if metaResult := m.getMetadata(r.Context(), cacheStatus.Key); found && metaResult.metadata != nil {
-			for i := range metaResult.metadata.Linked {
-				er = m.getEntry(r.Context(), metaResult.metadata.Linked[i])
+			for i := range metaResult.metadata.Variants {
+				er = m.getEntry(r.Context(), metaResult.metadata.Variants[i])
 				e, found = er.entry, er.found
 				if found && e != nil {
 					e.NeedsRevalidation = true
-					_ = m.updateEntry(r.Context(), metaResult.metadata.Linked[i], e)
+					_ = m.updateEntry(r.Context(), metaResult.metadata.Variants[i], e)
 				}
 			}
 		}
