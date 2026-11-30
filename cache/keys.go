@@ -50,6 +50,12 @@ func GenerateKey(r *http.Request, cfg config.CacheKeyConfig, vary []string) stri
 				sb.WriteString("=")
 				sb.WriteString(h.String())
 				usedHeaders[hk] = struct{}{}
+			case "query":
+				k := c[1]
+				v := r.URL.Query().Get(k)
+				sb.WriteString(k)
+				sb.WriteString("=")
+				sb.WriteString(v)
 			}
 		}
 	}

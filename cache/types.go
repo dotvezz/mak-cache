@@ -2,6 +2,7 @@ package cache
 
 import (
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -9,9 +10,10 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 )
 
-var (
-	entryBaseHeapSize = int(unsafe.Sizeof(Entry{}))
-	metaBaseHeapSize  = int(unsafe.Sizeof(Metadata{}))
+const (
+	entryBaseHeapSize  = int(unsafe.Sizeof(Entry{}))
+	metaBaseHeapSize   = int(unsafe.Sizeof(Metadata{}))
+	stringBaseHeapSize = int(unsafe.Sizeof(""))
 )
 
 type Entry struct {
@@ -91,8 +93,10 @@ type Metadata struct {
 	Date              time.Time
 	Expires           time.Time
 	Evict             time.Time
-	Linked            []string
+	Variants          []string
 	NeedsRevalidation bool
+
+	sync.Mutex
 }
 
 func (m *Metadata) EvictAt() time.Time {
@@ -105,7 +109,7 @@ func (m *Metadata) RefreshHeapSize() {
 	total += sizeClass(len(m.ETag))
 	total += stringsHeapSize(m.Vary)
 	total += stringsHeapSize(m.CacheControl)
-	total += stringsHeapSize(m.Linked)
+	total += stringsHeapSize(m.Variants)
 
 	m.heapSize.Store(int64(total))
 }
@@ -119,7 +123,7 @@ func stringsHeapSize(s []string) int {
 		return 0
 	}
 
-	total := cap(s) * int(unsafe.Sizeof(""))
+	total := cap(s) * stringBaseHeapSize
 
 	for i := range s {
 		total += sizeClass(len(s[i]))

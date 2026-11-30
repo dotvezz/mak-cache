@@ -402,13 +402,13 @@ func TestMiddleware_Metrics_Errors(t *testing.T) {
 		const prefix = "mak_storage_miss"
 
 		h := &Middleware{
-			Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Config:            newMetricsTestConfig(prefix, false),
-			entryStorage:      failingEntryStorage{err: errors.New("storage failure")},
-			fwdSingleflight:   new(singleflight.Group),
-			revalSingleFlight: new(singleflight.Group),
-			metadSingleflight: new(singleflight.Group),
-			entrySingleflight: new(singleflight.Group),
+			Logger:                      slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Config:                      newMetricsTestConfig(prefix, false),
+			entryStorage:                failingEntryStorage{err: errors.New("storage failure")},
+			fwdSingleflightGroup:        new(singleflight.Group),
+			revalidateSingleFlightGroup: new(singleflight.Group),
+			metadataSingleFlightGroup:   new(singleflight.Group),
+			entrySingleFlightGroup:      new(singleflight.Group),
 		}
 		if err := h.ProvisionMetrics(prefix, reg); err != nil {
 			t.Fatalf("ProvisionMetrics() unexpected error: %v", err)

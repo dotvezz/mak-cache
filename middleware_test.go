@@ -121,7 +121,7 @@ func TestMiddleware_ServeHTTP_VaryAcceptEncoding(t *testing.T) {
 			want: want{
 				status:             200,
 				cacheStatusNeeds:   []string{"fwd=uri-miss", "stored"},
-				originRequestCount: 2,
+				originRequestCount: 1,
 			},
 		},
 		{
@@ -138,7 +138,7 @@ func TestMiddleware_ServeHTTP_VaryAcceptEncoding(t *testing.T) {
 			},
 		},
 		{
-			name: "br vary miss",
+			name: "br miss",
 			req: http.Request{
 				Method: http.MethodGet,
 				URL:    must(url.Parse("/vary/accept-encoding?t6=1")),
@@ -147,7 +147,7 @@ func TestMiddleware_ServeHTTP_VaryAcceptEncoding(t *testing.T) {
 			want: want{
 				status:             200,
 				cacheStatusNeeds:   []string{"fwd="},
-				originRequestCount: 2,
+				originRequestCount: 1,
 			},
 		},
 		{
@@ -249,6 +249,138 @@ func TestMiddleware_ServeHTTP_VaryAcceptEncoding(t *testing.T) {
 			mockOrigin.ResetCount()
 		})
 	}
+}
+
+func TestMiddleware_ServeHTTP_CacheControlPrivate(t *testing.T) {
+	type want struct {
+		status             int
+		body               []byte
+		cacheStatusNeeds   []string
+		cacheStatusAvoids  []string
+		originRequestCount int
+	}
+	type test struct {
+		name  string
+		req   http.Request
+		delay time.Duration
+		want  want
+	}
+
+	tests := []test{
+		{
+			name: "first request miss not stored",
+			req: http.Request{
+				Method: http.MethodGet,
+				URL:    must(url.Parse("/cache-control/private?t4=1")),
+			},
+			want: want{
+				status:             200,
+				cacheStatusNeeds:   []string{"fwd=uri-miss"},
+				cacheStatusAvoids:  []string{"stored"},
+				originRequestCount: 1,
+			},
+		},
+		{
+			name: "second request not hit",
+			req: http.Request{
+				Method: http.MethodGet,
+				URL:    must(url.Parse("/cache-control/private?t4=1")),
+			},
+			want: want{
+				status:             200,
+				cacheStatusAvoids:  []string{"hit"},
+				originRequestCount: 1,
+			},
+		},
+	}
+
+	mockTime := must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z"))
+	now = func() time.Time {
+		return mockTime
+	}
+	defer func() {
+		now = time.Now
+	}()
+
+	gotMiddleware := must(New(
+		WithConfig(config.Config{
+			Timing: config.TimingConfig{
+				TTL: 10 * time.Second,
+			},
+			Storage: []config.StorageConfig{
+				{
+					Otter: &config.OtterConfig{
+						MemoryLimit: must(humanize.ParseBytes("100MB")),
+					},
+				},
+			},
+		}),
+	))
+	mockOrigin := new(mock_origin.MockOrigin)
+	handle := gotMiddleware(mockOrigin).ServeHTTP
+
+	// always reset the counter at the beginning of each test group
+	mockOrigin.ResetCount()
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.delay > 0 {
+				mockTime = mockTime.Add(tt.delay)
+				// Small yield to allow background goroutines (e.g. SWR background refresh) to execute
+				time.Sleep(10 * time.Millisecond)
+			}
+			rec := httptest.NewRecorder()
+
+			handle(rec, &tt.req)
+
+			resp := rec.Result()
+			var gotBody []byte
+			if resp.Body != nil {
+				defer resp.Body.Close()
+				gotBody, _ = io.ReadAll(resp.Body)
+			}
+
+			if tt.want.status != 0 && resp.StatusCode != tt.want.status {
+				t.Errorf("HTTP Status: got %d, want %d", resp.StatusCode, tt.want.status)
+			}
+
+			if tt.want.body != nil && !slices.Equal(gotBody, tt.want.body) {
+				t.Errorf("HTTP Body:\n  got %s\n want %s", string(gotBody), string(tt.want.body))
+			}
+
+			cacheStatus := resp.Header.Values("Cache-Status")
+			noCacheStatus := len(cacheStatus) == 0
+			wantCacheStatus := len(tt.want.cacheStatusNeeds) > 0
+
+			if noCacheStatus && wantCacheStatus {
+				t.Errorf("Cache-Status: header is missing")
+			}
+
+			var gotCacheStatus string
+			if !noCacheStatus {
+				gotCacheStatus = cacheStatus[len(cacheStatus)-1]
+			}
+
+			for _, need := range tt.want.cacheStatusNeeds {
+				if !strings.Contains(gotCacheStatus, need) {
+					t.Errorf("Cache-Status: missing %s, got %s", need, gotCacheStatus)
+				}
+			}
+
+			for _, avoid := range tt.want.cacheStatusAvoids {
+				if strings.Contains(gotCacheStatus, avoid) {
+					t.Errorf("Cache-Status: should not contain %s, got %s", avoid, gotCacheStatus)
+				}
+			}
+
+			if tt.want.originRequestCount != mockOrigin.RequestCount() {
+				t.Errorf("Origin Request Count: got %d, want %d", mockOrigin.RequestCount(), tt.want.originRequestCount)
+			}
+
+			mockOrigin.ResetCount()
+		})
+	}
+
 }
 
 func TestMiddleware_ServeHTTP(t *testing.T) {
@@ -415,33 +547,7 @@ func TestMiddleware_ServeHTTP(t *testing.T) {
 				},
 			},
 		},
-		"Cache-Control: private": {
-			{
-				name: "first request miss not stored",
-				req: http.Request{
-					Method: http.MethodGet,
-					URL:    must(url.Parse("/cache-control/private?t4=1")),
-				},
-				want: want{
-					status:             200,
-					cacheStatusNeeds:   []string{"fwd=uri-miss"},
-					cacheStatusAvoids:  []string{"stored"},
-					originRequestCount: new(1),
-				},
-			},
-			{
-				name: "second request not hit",
-				req: http.Request{
-					Method: http.MethodGet,
-					URL:    must(url.Parse("/cache-control/private?t4=1")),
-				},
-				want: want{
-					status:             200,
-					cacheStatusAvoids:  []string{"hit"},
-					originRequestCount: new(2),
-				},
-			},
-		},
+		"Cache-Control: private": {},
 		"Cache-Control: max-age Override": {
 			{
 				name: "miss and stored",
