@@ -1,15 +1,14 @@
 package mak
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"time"
 
-	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/headers"
+	"github.com/dotvezz/mak-cache/responses"
 )
 
 func (m *Middleware) revalidate(w http.ResponseWriter, r *http.Request, meta *cache.Metadata, entry *cache.Entry, cacheStatus *headers.CacheStatus, requestTime time.Time, next http.Handler) (err error) {
@@ -25,38 +24,31 @@ func (m *Middleware) revalidate(w http.ResponseWriter, r *http.Request, meta *ca
 		ifNoneMatch := headers.IfNoneMatch{}
 		ifNoneMatch.FromHeaders(r.Header["If-None-Match"])
 
-		buf := bytes.NewBuffer(make([]byte, 0, 1024))
-		rec := caddyhttp.NewResponseRecorder(w, buf, m.shouldBuffer)
+		oneShot := responses.NewRecorder()
 
 		ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 		defer cancel()
 		r = r.WithContext(ctx)
 
-		next.ServeHTTP(rec, r)
+		next.ServeHTTP(oneShot, r)
 
-		cacheStatus.FwdStatus = rec.Status()
-
-		if !rec.Buffered() {
-			if rec.Status() == http.StatusNotModified {
-				cacheable := m.processResponseHeaders(r.Header, rClone.Header, meta, rec.Status())
-				if !cacheable {
-					return false, nil
-				}
-
-				meta.Date = requestTime
-				err = m.updateMetadata(r.Context(), cacheStatus.Key, meta)
-
-				entry.Date = requestTime
-				entry.Expires = requestTime.Add(m.Timing.TTL)
-				entry.Metadata = *meta
-				err = m.updateEntry(r.Context(), cacheStatus.Key, entry)
-				return true, err
+		if cacheStatus.FwdStatus = oneShot.Status(); cacheStatus.FwdStatus == http.StatusNotModified {
+			cacheable := m.processResponse(r.Header, rClone.Header, meta, cacheStatus.FwdStatus)
+			if !cacheable {
+				return false, nil
 			}
 
-			return false, errNotBuffered
+			meta.Date = requestTime
+			err = m.updateMetadata(r.Context(), cacheStatus.Key, meta)
+
+			entry.Date = requestTime
+			entry.Expires = requestTime.Add(m.Timing.TTL)
+			entry.Metadata = *meta
+			err = m.updateEntry(r.Context(), cacheStatus.Key, entry)
+			return true, err
 		}
 
-		entry.FromResponse(rec)
+		entry.FromResponse(oneShot)
 
 		if err != nil {
 			if errors.Is(err, errNotBuffered) {
@@ -66,7 +58,7 @@ func (m *Middleware) revalidate(w http.ResponseWriter, r *http.Request, meta *ca
 		}
 
 		meta.Date = requestTime
-		cacheable := m.processResponseHeaders(r.Header, rClone.Header, meta, rec.Status())
+		cacheable := m.processResponse(r.Header, rClone.Header, meta, cacheStatus.FwdStatus)
 
 		entry.Metadata = *meta
 		if cacheable && err == nil {
