@@ -222,12 +222,12 @@ func bypass(w http.ResponseWriter, r *http.Request, next http.Handler, cacheStat
 func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	cacheStatus := new(headers.CacheStatus)
 	var err error
+	requestTime := now()
 	if m.metrics.requests != nil {
-		start := now()
 		m.metrics.requests.Inc()
-		w = responses.NewTTFBWriter(w, start, m.metrics.ttfbSeconds.Observe)
+		w = responses.NewTTFBWriter(w, requestTime, m.metrics.ttfbSeconds.Observe)
 		defer func() {
-			m.metrics.transferSeconds.Observe(now().Sub(start).Seconds())
+			m.metrics.transferSeconds.Observe(now().Sub(requestTime).Seconds())
 			if cacheStatus.Hit {
 				m.metrics.hits.Inc()
 			}
@@ -242,8 +242,6 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 			}
 		}()
 	}
-
-	requestTime := now()
 
 	headers.CanonicalizeRequest(r.Header)
 
@@ -404,18 +402,6 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	if err != nil {
 		m.Error("ServeHTTP", slog.String("error", err.Error()))
 	}
-}
-
-func (m *Middleware) shouldBuffer(status int, headers http.Header) bool {
-	// We want to buffer all responses deemed cacheable
-	cacheable := m.processResponseHeaders(make(http.Header), headers, &cache.Metadata{}, status)
-	if cacheable {
-		return true
-	}
-
-	// We also want to buffer uncacheable error responses, but only if the status is stale eligible, to facilitate that
-	// branch if enabled
-	return isStaleEligibleErrorStatus(status)
 }
 
 func (m *Middleware) notModified(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) error {

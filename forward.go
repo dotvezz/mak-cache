@@ -1,34 +1,23 @@
 package mak
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"net/http"
 	"slices"
 	"time"
 
-	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/headers"
 	"github.com/dotvezz/mak-cache/responses"
 )
 
-func (m *Middleware) fwdUpstream(w http.ResponseWriter, r *http.Request, next http.Handler) (e *cache.Entry, err error) {
+func (m *Middleware) fwdUpstream(w *responses.Recorder, r *http.Request, next http.Handler) (e *cache.Entry) {
 	e = new(cache.Entry)
 
-	buf := bytes.NewBuffer(make([]byte, 0, 1024))
-	rec := caddyhttp.NewResponseRecorder(w, buf, m.shouldBuffer)
+	next.ServeHTTP(w, r)
+	e.FromResponse(w)
 
-	next.ServeHTTP(rec, r)
-
-	if !rec.Buffered() {
-		return nil, errNotBuffered
-	}
-
-	e.FromResponse(rec)
-
-	return e, err
+	return e
 }
 
 func (m *Middleware) backgroundRefresh(req *http.Request, meta *cache.Metadata, entry *cache.Entry, cacheStatus *headers.CacheStatus, requestTime time.Time, next http.Handler) {
@@ -50,7 +39,7 @@ func (m *Middleware) backgroundRefresh(req *http.Request, meta *cache.Metadata, 
 	}()
 }
 
-func (m *Middleware) processResponseHeaders(reqH, respH http.Header, md *cache.Metadata, status int) (cacheable bool) {
+func (m *Middleware) processResponse(reqH, respH http.Header, md *cache.Metadata, status int) (cacheable bool) {
 	// Handle the Cache-Control header, set metadata and cacheability
 	var respCC headers.CacheControl
 	if !m.Config.Headers.OverrideOriginCacheControl {
@@ -154,9 +143,7 @@ func (m *Middleware) forward(
 	// Because we're living in a middleware, and upstream handlers may mutate the request, the original value of r
 	// is not safe for reuse.
 	rc := r.Clone(r.Context())
-	oneShot := responses.NewOneShot(w)
 
-	var err error
 	var respE *cache.Entry
 
 	if meta == nil {
@@ -166,7 +153,7 @@ func (m *Middleware) forward(
 	meta.Date = requestTime
 	meta.Expires = requestTime.Add(m.Timing.TTL) // Default, may be overridden in m.processResponseHeaders
 
-	res := m.forwardSingleFlight(r, rc, oneShot, next, requestTime, meta, cacheStatus.Key)
+	res := m.forwardSingleFlight(r, rc, next, requestTime, meta, cacheStatus.Key)
 
 	respE = res.entry
 	cacheStatus.Collapsed = res.collapsed
@@ -180,7 +167,7 @@ func (m *Middleware) forward(
 
 		keyWithVary := cache.GenerateKey(r, m.Key, respE.Vary)
 		if keyWithVary != cacheStatus.Key {
-			res = m.forwardSingleFlight(r, rc, oneShot, next, requestTime, meta, keyWithVary)
+			res = m.forwardSingleFlight(r, rc, next, requestTime, meta, keyWithVary)
 
 			respE = res.entry
 			cacheStatus.Collapsed = res.collapsed
@@ -203,30 +190,14 @@ func (m *Middleware) forward(
 			!m.Config.Headers.OverrideClientCacheControl && reqCacheControl.StaleIfError != nil && entry.Expires.Add(*reqCacheControl.StaleIfError).After(requestTime),
 			m.Config.Headers.OverrideClientCacheControl && entry.Expires.Add(m.Config.Timing.StaleIfError).After(requestTime):
 			respE = entry
-			oneShot.Reset()
 		}
 	}
 
-	if respE == nil {
-		// If there's no response entry, it may have just not been storable. Write the upstream response to the client.
-		oneShot.Header().Set("Cache-Status", cacheStatus.String())
-		_ = oneShot.Fire()
-	} else {
-		oneShot.WriteHeader(respE.Status)
+	cacheStatus.FwdStatus = respE.Status
+	w.Header().Set("Cache-Status", cacheStatus.String())
+	respE.Write(w)
 
-		_, err = oneShot.Write(respE.Body)
-		cacheStatus.FwdStatus = respE.Status
-		w.Header().Set("Cache-Status", cacheStatus.String())
-		if err != nil {
-			m.Error("forward",
-				slog.String("description", "error writing response body"),
-				slog.String("err", err.Error()),
-			)
-		}
-	}
-
-	err = oneShot.Fire()
-	return err
+	return nil
 }
 
 func isStaleEligibleErrorStatus(status int) bool {

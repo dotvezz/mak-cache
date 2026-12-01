@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dotvezz/mak-cache/cache"
+	"github.com/dotvezz/mak-cache/responses"
 )
 
 type fwdResult struct {
@@ -14,12 +15,11 @@ type fwdResult struct {
 	ttl               time.Duration
 }
 
-func (m *Middleware) forwardSingleFlight(r, rc *http.Request, w http.ResponseWriter, next http.Handler, requestTime time.Time, metadata *cache.Metadata, key string) (result fwdResult) {
-	doCh := m.fwdSingleflightGroup.DoChan(key, m.forwardSingleFlightCallback(r, rc, w, next, metadata, key))
+func (m *Middleware) forwardSingleFlight(r, rc *http.Request, next http.Handler, requestTime time.Time, metadata *cache.Metadata, key string) (result fwdResult) {
+	doCh := m.fwdSingleflightGroup.DoChan(key, m.forwardSingleFlightCallback(r, rc, next, metadata, key))
 
 	select {
 	case <-r.Context().Done():
-		w.WriteHeader(http.StatusGatewayTimeout)
 		return
 	case res := <-doCh:
 		result.stored = res.Val.(fwdCallbackResult).stored
@@ -39,40 +39,38 @@ type fwdCallbackResult struct {
 	entry  *cache.Entry
 }
 
-func (m *Middleware) forwardSingleFlightCallback(r, rc *http.Request, w http.ResponseWriter, next http.Handler, md *cache.Metadata, key string) func() (any, error) {
+func (m *Middleware) forwardSingleFlightCallback(r, rc *http.Request, next http.Handler, md *cache.Metadata, key string) func() (any, error) {
 	return func() (any, error) {
-		var res fwdCallbackResult
 		newCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), m.Forward.ResolveForwardTimeout())
 		defer cancel()
+
 		r2 := r.WithContext(newCtx)
-		entry, err := m.fwdUpstream(w, r2, next)
+		rec := responses.NewRecorder()
 
-		if err != nil {
-			return res, err
-		}
+		var res fwdCallbackResult
+		entry := m.fwdUpstream(rec, r2, next)
 
-		cacheable := m.processResponseHeaders(rc.Header, w.Header(), md, entry.Status)
+		md.Lock()
+		cacheable := m.processResponse(rc.Header, rec.Header(), md, entry.Status)
 
-		// Setting metadata after processResponseHeaders because of side-effects in there.
+		// Setting metadata after processResponse because of side-effects in there.
 		entry.Metadata = *md
 
 		if cacheable {
 			if !m.ETag.Disable {
-				m.setEtag(w, entry)
+				m.setEtag(rec, entry)
 			}
 
 			keyWithVary := cache.GenerateKey(r, m.Key, md.Vary)
-			md.Lock()
 			md.Variants = append(md.Variants, keyWithVary)
-			md.Unlock()
 			res.stored = m.setEntry(newCtx, keyWithVary, entry) == nil
-			err = nil
 		}
 		res.entry = entry
+		md.Unlock()
 
 		// Set metadata regardless of entry storeability/cacheability
 		_ = m.setMetadata(newCtx, key, md)
 
-		return res, err
+		return res, nil
 	}
 }

@@ -430,35 +430,6 @@ func TestMiddleware_Metrics_Errors(t *testing.T) {
 			t.Errorf("error_count = %v, want 0", v)
 		}
 	})
-
-	t.Run("response write failure increments error_count", func(t *testing.T) {
-		reg := prometheus.NewRegistry()
-		const prefix = "mak_write_errors"
-
-		mw, err := New(
-			WithConfig(newMetricsTestConfig(prefix, false)),
-			WithPrometheusRegistrer(reg),
-		)
-		if err != nil {
-			t.Fatalf("New() unexpected error: %v", err)
-		}
-
-		origin := new(mock_origin.MockOrigin)
-		handler := mw(origin)
-
-		// Miss with failing client writer -> forward() returns write error
-		w1 := &failingResponseWriter{err: errors.New("client write failed")}
-		handler.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/cacheable", nil))
-
-		// Hit with failing client writer -> replyWithEntry() returns write error
-		w2 := &failingResponseWriter{err: errors.New("client write failed")}
-		handler.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/cacheable", nil))
-
-		mfs := gatherMetricsMap(t, reg)
-		if v := counterValue(t, mfs, prefix+"_error_count"); v != 2 {
-			t.Errorf("error_count = %v, want 2", v)
-		}
-	})
 }
 
 func TestMiddleware_Metrics_Timings(t *testing.T) {

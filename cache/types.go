@@ -7,7 +7,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"github.com/dotvezz/mak-cache/responses"
 )
 
 const (
@@ -72,9 +72,9 @@ func (e *Entry) GetHeader(k string) (v []string) {
 	return v
 }
 
-func (e *Entry) FromResponse(rec caddyhttp.ResponseRecorder) {
+func (e *Entry) FromResponse(rec *responses.Recorder) {
 	e.Status = rec.Status()
-	e.Body = rec.Buffer().Bytes()
+	e.Body = rec.Buf.Bytes()
 	h := rec.Header()
 	e.Headers = [][2]string{}
 	for k := range h {
@@ -82,6 +82,14 @@ func (e *Entry) FromResponse(rec caddyhttp.ResponseRecorder) {
 			e.Headers = append(e.Headers, [2]string{k, h[k][i]})
 		}
 	}
+}
+
+func (e *Entry) Write(w http.ResponseWriter) {
+	for _, kv := range e.Headers {
+		w.Header().Add(kv[0], kv[1])
+	}
+	w.WriteHeader(e.Status)
+	_, _ = w.Write(e.Body)
 }
 
 // Metadata is metadata associated with a cache key

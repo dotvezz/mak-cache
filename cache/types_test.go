@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"github.com/dotvezz/mak-cache/responses"
 )
 
 func dyn(s string) string {
@@ -244,8 +243,7 @@ func TestEntry_GetHeader(t *testing.T) {
 }
 
 func TestEntry_FromResponse(t *testing.T) {
-	buf := bytes.NewBuffer(nil)
-	rec := caddyhttp.NewResponseRecorder(httptest.NewRecorder(), buf, func(status int, header http.Header) bool { return true })
+	rec := responses.NewRecorder()
 	rec.Header().Set("Content-Type", "application/json")
 	rec.Header().Add("Vary", "Accept-Encoding")
 	rec.WriteHeader(http.StatusOK)
