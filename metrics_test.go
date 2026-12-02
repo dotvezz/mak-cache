@@ -57,6 +57,18 @@ func histogramCount(t *testing.T, mfs map[string]*dto.MetricFamily, name string)
 	return mf.GetMetric()[0].GetHistogram().GetSampleCount()
 }
 
+func gaugeValue(t *testing.T, mfs map[string]*dto.MetricFamily, name string) float64 {
+	t.Helper()
+	mf, ok := mfs[name]
+	if !ok {
+		t.Fatalf("metric %q not found in registry", name)
+	}
+	if len(mf.GetMetric()) == 0 {
+		t.Fatalf("metric %q has no samples", name)
+	}
+	return mf.GetMetric()[0].GetGauge().GetValue()
+}
+
 func newMetricsTestConfig(prefix string, withMetadataStorage bool) config.Config {
 	cfg := config.Config{
 		Timing: config.TimingConfig{
@@ -155,6 +167,8 @@ func TestMiddleware_Metrics_Provisioning(t *testing.T) {
 		prefix + "_entry_otter_in_memory_sets",
 		prefix + "_entry_otter_in_memory_get_seconds",
 		prefix + "_entry_otter_in_memory_set_seconds",
+		prefix + "_entry_otter_in_memory_item_count",
+		prefix + "_entry_otter_in_memory_bytes_used",
 
 		// Metadata storage (Otter) metrics
 		prefix + "_metadata_otter_in_memory_hits",
@@ -162,6 +176,8 @@ func TestMiddleware_Metrics_Provisioning(t *testing.T) {
 		prefix + "_metadata_otter_in_memory_sets",
 		prefix + "_metadata_otter_in_memory_get_seconds",
 		prefix + "_metadata_otter_in_memory_set_seconds",
+		prefix + "_metadata_otter_in_memory_item_count",
+		prefix + "_metadata_otter_in_memory_bytes_used",
 	}
 
 	for _, name := range expectedMetrics {
@@ -199,6 +215,15 @@ func TestMiddleware_Metrics_StorageMetricsRecordedOnTraffic(t *testing.T) {
 	origin := new(mock_origin.MockOrigin)
 	handler := mw(origin)
 
+	// Before any requests: gauges should start at 0
+	mfs := gatherMetricsMap(t, reg)
+	if v := gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_item_count"); v != 0 {
+		t.Errorf("initial storage item_count = %v, want 0", v)
+	}
+	if v := gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_bytes_used"); v != 0 {
+		t.Errorf("initial storage bytes_used = %v, want 0", v)
+	}
+
 	// First request: miss -> metadata get (miss), entry set, metadata set
 	rec1 := httptest.NewRecorder()
 	req1 := httptest.NewRequest(http.MethodGet, "/cacheable", nil)
@@ -207,7 +232,7 @@ func TestMiddleware_Metrics_StorageMetricsRecordedOnTraffic(t *testing.T) {
 		t.Fatalf("first request status = %d, want 200", rec1.Code)
 	}
 
-	mfs := gatherMetricsMap(t, reg)
+	mfs = gatherMetricsMap(t, reg)
 	if v := counterValue(t, mfs, prefix+"_entry_otter_in_memory_gets"); v != 1 {
 		t.Errorf("storage gets after miss = %v, want 1", v)
 	}
@@ -216,6 +241,22 @@ func TestMiddleware_Metrics_StorageMetricsRecordedOnTraffic(t *testing.T) {
 	}
 	if v := counterValue(t, mfs, prefix+"_entry_otter_in_memory_sets"); v != 2 {
 		t.Errorf("storage sets after miss = %v, want 2 (entry + metadata)", v)
+	}
+	if v := gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_item_count"); v != 2 {
+		t.Errorf("storage item_count after miss = %v, want 2", v)
+	}
+	var bytesAfterMiss float64
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		bytesAfterMiss = gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_bytes_used")
+		if bytesAfterMiss > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+		mfs = gatherMetricsMap(t, reg)
+	}
+	if bytesAfterMiss <= 0 {
+		t.Fatalf("storage bytes_used after miss = %v, want > 0", bytesAfterMiss)
 	}
 
 	// Second request: hit -> metadata get (hit), entry get (hit)
@@ -238,6 +279,12 @@ func TestMiddleware_Metrics_StorageMetricsRecordedOnTraffic(t *testing.T) {
 	}
 	if c := histogramCount(t, mfs, prefix+"_entry_otter_in_memory_set_seconds"); c != 2 {
 		t.Errorf("storage set_seconds sample count = %d, want 2", c)
+	}
+	if v := gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_item_count"); v != 2 {
+		t.Errorf("storage item_count after hit = %v, want 2", v)
+	}
+	if v := gaugeValue(t, mfs, prefix+"_entry_otter_in_memory_bytes_used"); v < bytesAfterMiss {
+		t.Errorf("storage bytes_used after hit = %v, want >= %v", v, bytesAfterMiss)
 	}
 }
 

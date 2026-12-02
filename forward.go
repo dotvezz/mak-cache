@@ -144,8 +144,6 @@ func (m *Middleware) forward(
 	// is not safe for reuse.
 	rc := r.Clone(r.Context())
 
-	var respE *cache.Entry
-
 	if meta == nil {
 		meta = &cache.Metadata{}
 	}
@@ -155,30 +153,20 @@ func (m *Middleware) forward(
 
 	res := m.forwardSingleFlight(r, rc, next, requestTime, meta, cacheStatus.Key)
 
-	respE = res.entry
-	cacheStatus.Collapsed = res.collapsed
-	cacheStatus.Stored = res.stored
-	cacheStatus.TTL = res.ttl
-
-	if cacheStatus.Collapsed && respE != nil && respE.Vary != nil {
+	if cacheStatus.Collapsed && res.entry != nil && res.entry.Vary != nil {
 		// If the response has a Vary header, we need to generate a new key with that incorporated
 		// For now, we're retrying the request with the new key.
 		r = rc.Clone(r.Context())
 
-		keyWithVary := cache.GenerateKey(r, m.Key, respE.Vary)
+		keyWithVary := cache.GenerateKey(r, m.Key, res.entry.Vary)
 		if keyWithVary != cacheStatus.Key {
 			res = m.forwardSingleFlight(r, rc, next, requestTime, meta, keyWithVary)
-
-			respE = res.entry
-			cacheStatus.Collapsed = res.collapsed
-			cacheStatus.Stored = res.stored
-			cacheStatus.TTL = res.ttl
 			cacheStatus.Key = keyWithVary
 		}
 
 	}
 
-	if entry != nil && respE != nil && isStaleEligibleErrorStatus(respE.Status) {
+	if entry != nil && res.entry != nil && isStaleEligibleErrorStatus(res.entry.Status) {
 		respCC := headers.CacheControl{}
 		// We're not really concerned with the errors here.
 		_ = respCC.FromDirectives(entry.CacheControl)
@@ -189,15 +177,15 @@ func (m *Middleware) forward(
 		case respCC.StaleIfError != nil && entry.Expires.Add(*respCC.StaleIfError).After(requestTime),
 			!m.Config.Headers.OverrideClientCacheControl && reqCacheControl.StaleIfError != nil && entry.Expires.Add(*reqCacheControl.StaleIfError).After(requestTime),
 			m.Config.Headers.OverrideClientCacheControl && entry.Expires.Add(m.Config.Timing.StaleIfError).After(requestTime):
-			respE = entry
+			res.entry = entry
 		}
 	}
 
-	cacheStatus.FwdStatus = respE.Status
-	w.Header().Set("Cache-Status", cacheStatus.String())
-	respE.Write(w)
-
-	return nil
+	cacheStatus.Collapsed = res.collapsed
+	cacheStatus.Stored = res.stored
+	cacheStatus.TTL = res.ttl
+	cacheStatus.FwdStatus = res.entry.Status
+	return m.replyWithEntry(w, cacheStatus, requestTime, res.entry)
 }
 
 func isStaleEligibleErrorStatus(status int) bool {

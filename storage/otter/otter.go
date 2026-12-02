@@ -20,6 +20,8 @@ type Provider[T storage.Storable] struct {
 	hits       prometheus.Counter
 	gets       prometheus.Counter
 	getSeconds prometheus.Histogram
+	items      prometheus.GaugeFunc
+	bytes      prometheus.GaugeFunc
 
 	sets       prometheus.Counter
 	setSeconds prometheus.Histogram

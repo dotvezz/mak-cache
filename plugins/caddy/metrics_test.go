@@ -80,6 +80,8 @@ func TestHandler_Provision_RegistersMetrics(t *testing.T) {
 		prefix + "_entry_otter_in_memory_sets",
 		prefix + "_entry_otter_in_memory_get_seconds",
 		prefix + "_entry_otter_in_memory_set_seconds",
+		prefix + "_entry_otter_in_memory_item_count",
+		prefix + "_entry_otter_in_memory_bytes_used",
 	}
 
 	for _, name := range expected {
