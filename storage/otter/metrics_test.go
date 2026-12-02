@@ -24,6 +24,15 @@ func counterVal(t *testing.T, c prometheus.Counter) float64 {
 	return m.GetCounter().GetValue()
 }
 
+func gaugeVal(t *testing.T, g prometheus.GaugeFunc) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := g.Write(&m); err != nil {
+		t.Fatalf("failed to read gauge: %v", err)
+	}
+	return m.GetGauge().GetValue()
+}
+
 var (
 	_ metrics.Provisioner = (*Provider[*cache.Entry])(nil)
 	_ metrics.Provisioner = (*Provider[*cache.Metadata])(nil)
@@ -60,6 +69,8 @@ func TestProvider_ProvisionMetrics_Entry(t *testing.T) {
 		"mak_entry_otter_in_memory_sets":        dto.MetricType_COUNTER,
 		"mak_entry_otter_in_memory_get_seconds": dto.MetricType_HISTOGRAM,
 		"mak_entry_otter_in_memory_set_seconds": dto.MetricType_HISTOGRAM,
+		"mak_entry_otter_in_memory_item_count":  dto.MetricType_GAUGE,
+		"mak_entry_otter_in_memory_bytes_used":  dto.MetricType_GAUGE,
 	}
 
 	if len(got) != len(want) {
@@ -99,6 +110,8 @@ func TestProvider_ProvisionMetrics_Metadata(t *testing.T) {
 		"mak_metadata_otter_in_memory_sets":        dto.MetricType_COUNTER,
 		"mak_metadata_otter_in_memory_get_seconds": dto.MetricType_HISTOGRAM,
 		"mak_metadata_otter_in_memory_set_seconds": dto.MetricType_HISTOGRAM,
+		"mak_metadata_otter_in_memory_item_count":  dto.MetricType_GAUGE,
+		"mak_metadata_otter_in_memory_bytes_used":  dto.MetricType_GAUGE,
 	}
 
 	if len(got) != len(want) {
@@ -163,6 +176,12 @@ func TestProvider_Metrics_GetHitMissSetUpdate(t *testing.T) {
 	if v := counterVal(t, p.hits); v != 0 {
 		t.Errorf("hits after miss = %v, want 0", v)
 	}
+	if v := gaugeVal(t, p.items); v != 0 {
+		t.Errorf("items after miss = %v, want 0", v)
+	}
+	if v := gaugeVal(t, p.bytes); v != 0 {
+		t.Errorf("bytes after miss = %v, want 0", v)
+	}
 
 	// 2. Set
 	entry := &cache.Entry{
@@ -176,8 +195,16 @@ func TestProvider_Metrics_GetHitMissSetUpdate(t *testing.T) {
 	if err := p.Set(ctx, "k1", entry); err != nil {
 		t.Fatalf("Set(k1) unexpected error: %v", err)
 	}
+	p.cache.CleanUp()
 	if v := counterVal(t, p.sets); v != 1 {
 		t.Errorf("sets after Set = %v, want 1", v)
+	}
+	wantWeight1 := float64(len("k1") + entry.HeapSize() + 8)
+	if v := gaugeVal(t, p.items); v != 1 {
+		t.Errorf("items after Set = %v, want 1", v)
+	}
+	if v := gaugeVal(t, p.bytes); v != wantWeight1 {
+		t.Errorf("bytes after Set = %v, want %v", v, wantWeight1)
 	}
 
 	// 3. Hit
@@ -194,6 +221,12 @@ func TestProvider_Metrics_GetHitMissSetUpdate(t *testing.T) {
 	if v := counterVal(t, p.hits); v != 1 {
 		t.Errorf("hits after hit = %v, want 1", v)
 	}
+	if v := gaugeVal(t, p.items); v != 1 {
+		t.Errorf("items after hit = %v, want 1", v)
+	}
+	if v := gaugeVal(t, p.bytes); v != wantWeight1 {
+		t.Errorf("bytes after hit = %v, want %v", v, wantWeight1)
+	}
 
 	// 4. Update
 	entry2 := &cache.Entry{
@@ -207,11 +240,19 @@ func TestProvider_Metrics_GetHitMissSetUpdate(t *testing.T) {
 	if err := p.Update(ctx, "k1", entry2); err != nil {
 		t.Fatalf("Update(k1) unexpected error: %v", err)
 	}
+	p.cache.CleanUp()
 	if v := counterVal(t, p.sets); v != 2 {
 		t.Errorf("sets after Update = %v, want 2", v)
 	}
+	wantWeight2 := float64(len("k1") + entry2.HeapSize() + 8)
+	if v := gaugeVal(t, p.items); v != 1 {
+		t.Errorf("items after Update = %v, want 1", v)
+	}
+	if v := gaugeVal(t, p.bytes); v != wantWeight2 {
+		t.Errorf("bytes after Update = %v, want %v", v, wantWeight2)
+	}
 
-	// Verify histogram sample counts
+	// Verify histogram sample counts and gathered gauge values
 	mfs := gatherMap(t, reg)
 	getHist := mfs["test_entry_otter_in_memory_get_seconds"].GetMetric()[0].GetHistogram()
 	if getHist.GetSampleCount() != 2 {
@@ -220,6 +261,12 @@ func TestProvider_Metrics_GetHitMissSetUpdate(t *testing.T) {
 	setHist := mfs["test_entry_otter_in_memory_set_seconds"].GetMetric()[0].GetHistogram()
 	if setHist.GetSampleCount() != 2 {
 		t.Errorf("set_seconds sample count = %d, want 2", setHist.GetSampleCount())
+	}
+	if v := mfs["test_entry_otter_in_memory_item_count"].GetMetric()[0].GetGauge().GetValue(); v != 1 {
+		t.Errorf("gathered item_count = %v, want 1", v)
+	}
+	if v := mfs["test_entry_otter_in_memory_bytes_used"].GetMetric()[0].GetGauge().GetValue(); v != wantWeight2 {
+		t.Errorf("gathered bytes_used = %v, want %v", v, wantWeight2)
 	}
 }
 
@@ -282,4 +329,128 @@ func TestProvider_Metrics_WithoutProvisioning(t *testing.T) {
 	if err := p.Update(ctx, "k", entry); err != nil {
 		t.Fatalf("Update() unexpected error: %v", err)
 	}
+}
+
+func TestProvider_Metrics_Gauges(t *testing.T) {
+	t.Run("entry", func(t *testing.T) {
+		p, err := NewProvider[*cache.Entry](config.OtterConfig{MemoryLimit: 10_000_000})
+		if err != nil {
+			t.Fatalf("NewProvider() unexpected error: %v", err)
+		}
+
+		reg := prometheus.NewRegistry()
+		if err := p.ProvisionMetrics("gauges", reg); err != nil {
+			t.Fatalf("ProvisionMetrics() unexpected error: %v", err)
+		}
+
+		assertGauges := func(wantItems, wantBytes float64) {
+			t.Helper()
+			p.cache.CleanUp()
+			mfs := gatherMap(t, reg)
+			gotItems := mfs["gauges_entry_otter_in_memory_item_count"].GetMetric()[0].GetGauge().GetValue()
+			if gotItems != wantItems {
+				t.Errorf("item_count = %v, want %v", gotItems, wantItems)
+			}
+			gotBytes := mfs["gauges_entry_otter_in_memory_bytes_used"].GetMetric()[0].GetGauge().GetValue()
+			if gotBytes != wantBytes {
+				t.Errorf("bytes_used = %v, want %v", gotBytes, wantBytes)
+			}
+		}
+
+		assertGauges(0, 0)
+
+		ctx := context.Background()
+		e1 := &cache.Entry{
+			Status: 200,
+			Body:   []byte("one"),
+			Metadata: cache.Metadata{
+				Expires: time.Now().Add(time.Minute),
+				Evict:   time.Now().Add(2 * time.Minute),
+			},
+		}
+		if err := p.Set(ctx, "k1", e1); err != nil {
+			t.Fatalf("Set(k1) unexpected error: %v", err)
+		}
+		w1 := float64(len("k1") + e1.HeapSize() + 8)
+		if w1 <= 0 {
+			t.Fatalf("expected positive weight w1, got %v", w1)
+		}
+		assertGauges(1, w1)
+
+		e2 := &cache.Entry{
+			Status: 200,
+			Body:   []byte("two"),
+			Metadata: cache.Metadata{
+				Expires: time.Now().Add(time.Minute),
+				Evict:   time.Now().Add(2 * time.Minute),
+			},
+		}
+		if err := p.Set(ctx, "k2", e2); err != nil {
+			t.Fatalf("Set(k2) unexpected error: %v", err)
+		}
+		w2 := float64(len("k2") + e2.HeapSize() + 8)
+		assertGauges(2, w1+w2)
+
+		e1Large := &cache.Entry{
+			Status: 200,
+			Body:   make([]byte, 1024),
+			Metadata: cache.Metadata{
+				Expires: time.Now().Add(time.Minute),
+				Evict:   time.Now().Add(2 * time.Minute),
+			},
+		}
+		if err := p.Update(ctx, "k1", e1Large); err != nil {
+			t.Fatalf("Update(k1) unexpected error: %v", err)
+		}
+		w1Large := float64(len("k1") + e1Large.HeapSize() + 8)
+		if w1Large+w2 <= w1+w2 {
+			t.Fatalf("expected updated total weight %v to exceed previous %v", w1Large+w2, w1+w2)
+		}
+		assertGauges(2, w1Large+w2)
+
+		p.cache.Invalidate("k2")
+		assertGauges(1, w1Large)
+	})
+
+	t.Run("metadata", func(t *testing.T) {
+		p, err := NewProvider[*cache.Metadata](config.OtterConfig{MemoryLimit: 10_000_000})
+		if err != nil {
+			t.Fatalf("NewProvider() unexpected error: %v", err)
+		}
+
+		reg := prometheus.NewRegistry()
+		if err := p.ProvisionMetrics("gauges", reg); err != nil {
+			t.Fatalf("ProvisionMetrics() unexpected error: %v", err)
+		}
+
+		mfs := gatherMap(t, reg)
+		if got := mfs["gauges_metadata_otter_in_memory_item_count"].GetMetric()[0].GetGauge().GetValue(); got != 0 {
+			t.Errorf("initial item_count = %v, want 0", got)
+		}
+		if got := mfs["gauges_metadata_otter_in_memory_bytes_used"].GetMetric()[0].GetGauge().GetValue(); got != 0 {
+			t.Errorf("initial bytes_used = %v, want 0", got)
+		}
+
+		meta := &cache.Metadata{
+			ETag:    "v1",
+			Expires: time.Now().Add(time.Minute),
+			Evict:   time.Now().Add(2 * time.Minute),
+		}
+		if err := p.Set(context.Background(), "mk1", meta); err != nil {
+			t.Fatalf("Set(mk1) unexpected error: %v", err)
+		}
+		p.cache.CleanUp()
+		wantWeight := float64(len("mk1") + meta.HeapSize() + 8)
+		if wantWeight <= 0 {
+			t.Fatalf("expected positive weight, got %v", wantWeight)
+		}
+
+		mfs = gatherMap(t, reg)
+		if got := mfs["gauges_metadata_otter_in_memory_item_count"].GetMetric()[0].GetGauge().GetValue(); got != 1 {
+			t.Errorf("item_count after Set = %v, want 1", got)
+		}
+		if got := mfs["gauges_metadata_otter_in_memory_bytes_used"].GetMetric()[0].GetGauge().GetValue(); got != wantWeight {
+			t.Errorf("bytes_used after Set = %v, want %v", got, wantWeight)
+		}
+	})
 }

@@ -260,7 +260,6 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 
 			// Header behavior
 			Headers: config.HeadersConfig{
-				IgnoreVary:                 []string{"User-Agent"},
 				OverrideOriginCacheControl: false, // Strictly respect origin by default
 				OverrideClientCacheControl: false, // Strictly respect client directives by default
 			},
@@ -350,7 +349,7 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `Storage[].Valkey.Address`           | `string`               | `""`                        | Network address (`host:port`) for a Valkey/Redis storage tier.                                           |
 | `Storage[].Valkey.Timeout`           | `time.Duration`        | `50ms`                      | Per-operation timeout for Valkey/Redis `Get`/`Set` calls.                                                |
 | `MetadataStorage`                    | `[]StorageConfig`      | `nil`                       | Independent storage providers for metadata index lookups.                                                |
-| `Key.Components`                     | `[]string`             | `["host", "path", "query"]` | Components forming the cache key (`scheme`, `host`, `port`, `method`, `path`, `query`, `header.<Name>`). |
+| `Key.Components`                     | `[]string`             | `["host", "path", "query"]` | Components forming the cache key (`scheme`, `host`, `port`, `method`, `path`, `query`, `header.<Name>`,  `query.<Name>`). |
 | `Key.StripQueryParams`               | `[]string`             | `nil`                       | Query parameters to strip from the cache key.                                                            |
 | `Key.NoQuerySort`                    | `bool`                 | `false`                     | Disables sorting/normalization of query string parameters.                                               |
 | `Coalesce.Disable`                   | `bool`                 | `false`                     | Disables singleflight request collapsing.                                                                |
@@ -360,7 +359,6 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `ETag.Disable`                       | `bool`                 | `false`                     | Disables ETag handling and generation.                                                                   |
 | `ETag.CRC32`                         | `bool`                 | `false`                     | Use CRC32 for on-the-fly ETag calculation instead of MD5.                                                |
 | `ETag.SHA256`                        | `bool`                 | `false`                     | Use SHA256 for on-the-fly ETag calculation instead of MD5.                                               |
-| `Headers.IgnoreVary`                 | `[]string`             | `nil`                       | List of headers to omit when processing origin `Vary`.                                                   |
 | `Headers.OverrideOriginCacheControl` | `bool`                 | `false`                     | Overrides origin Cache-Control headers with configured timing (breaks RFC 9111).                         |
 | `Headers.OverrideClientCacheControl` | `bool`                 | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
 | `Prometheus.Prefix`                  | `string`               | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |

@@ -389,7 +389,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		}
 	}
 
-	if respCC.NoCache {
+	if !m.Headers.OverrideOriginCacheControl && respCC.NoCache {
 		err = m.revalidate(w, r, meta, entry, cacheStatus, requestTime, next)
 		if err != nil {
 			m.Error("ServeHTTP", slog.String("error", err.Error()))

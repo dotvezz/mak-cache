@@ -6,8 +6,8 @@ clean\:caddy:
 
 build\:caddy:
 	go tool xcaddy build \
-		--with github.com/dotvezz/mak-cache/plugins/caddy=$(PWD)/plugins/caddy \
-		--with github.com/dotvezz/mak-cache=$(PWD)
+		--with github.com/dotvezz/mak-cache/plugins/caddy=$(CURDIR)/plugins/caddy \
+		--with github.com/dotvezz/mak-cache=$(CURDIR)
 
 run\:caddy: build\:caddy
 	./caddy run -c ./plugins/caddy/Caddyfile

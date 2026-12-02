@@ -105,7 +105,6 @@ mak_cache [optional_profile_name] {
     }
 
     headers {
-        ignore_vary <header...>
         override_origin_cache_control [bool]
         override_client_cache_control [bool]
     }
@@ -188,7 +187,8 @@ Controls how cache keys are computed from incoming requests:
   - `method`: HTTP verb (`GET`, `HEAD`, etc.).
   - `path`: Request URL path.
   - `query`: Query string parameters.
-  - `header.<Header-Name>`: Include a specific request header (e.g., `header.Accept`, `header.X-Country-Code`).
+  - `query.<Param-Name>`: A specific query string parameter.
+  - `header.<Header-Name>`: A specific request header (e.g., `header.Accept`, `header.X-Country-Code`).
 - `strip_query_params <param...>`: Strips specific query string parameters from the cache key (e.g., `utm_source`, `utm_medium`, `utm_campaign`, `fbclid`).
 - `no_query_sort [bool]`: Disables alphabetical sorting of query string parameters. Default is `false` (parameters are sorted to normalize keys).
 
@@ -210,7 +210,6 @@ Controls HTTP entity tag processing:
 
 #### `headers`
 Adjusts header evaluation and HTTP specification compliance:
-- `ignore_vary <header...>`: Ignore specific headers declared by the origin's `Vary` header (e.g., `ignore_vary User-Agent`).
 - `override_origin_cache_control [bool]`: Force configured cache TTL and timing even if origin returns `no-cache`, `no-store`, or `private`. *(Warning: breaks RFC 9111 compliance).*
 - `override_client_cache_control [bool]`: Ignore client-side cache bypass directives such as `no-cache` or `max-age=0`. *(Warning: breaks RFC 9111 compliance).*
 

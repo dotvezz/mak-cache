@@ -84,14 +84,6 @@ func (e *Entry) FromResponse(rec *responses.Recorder) {
 	}
 }
 
-func (e *Entry) Write(w http.ResponseWriter) {
-	for _, kv := range e.Headers {
-		w.Header().Add(kv[0], kv[1])
-	}
-	w.WriteHeader(e.Status)
-	_, _ = w.Write(e.Body)
-}
-
 // Metadata is metadata associated with a cache key
 type Metadata struct {
 	heapSize          atomic.Int64
