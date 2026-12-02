@@ -331,7 +331,7 @@ Prometheus metrics are enabled when both `Prometheus.Prefix` is non-empty and a 
 
 ### Storage Metrics
 Each configured storage provider also exports metrics scoped by storage role (`_entry` or `_metadata`):
-- **Otter (in-memory)**: `<prefix>_{entry,metadata}_otter_in_memory_{hits,gets,sets}` (Counters) and `..._{get,set}_seconds` (Histograms).
+- **Otter (in-memory)**: `<prefix>_{entry,metadata}_otter_in_memory_{hits,gets,sets}` (Counters), `..._{get,set}_seconds` (Histograms), and `..._{item_count,bytes_used}` (Gauges).
 - **Valkey / Redis**: `<prefix>_{entry,metadata}_redis_valkey_{hits,gets,sets,get_errors,set_errors}` (Counters) and `..._{get,set}_seconds` (Histograms).
 
 ---
