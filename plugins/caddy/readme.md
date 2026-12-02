@@ -225,7 +225,7 @@ prometheus {
 When a prefix is configured, `mak-cache` automatically exports:
 - **Middleware metrics:** `<prefix>_requests`, `<prefix>_hits`, `<prefix>_stale_count`, `<prefix>_collapse_count`, `<prefix>_error_count`, `<prefix>_ttfb_seconds`, and `<prefix>_transfer_seconds`.
 - **Storage metrics (scoped with `_entry` or `_metadata`):**
-  - Otter: `<prefix>_{entry,metadata}_otter_in_memory_{hits,gets,sets,get_seconds,set_seconds}`
+  - Otter: `<prefix>_{entry,metadata}_otter_in_memory_{hits,gets,sets,get_seconds,set_seconds,item_count,bytes_used}`
   - Valkey / Redis: `<prefix>_{entry,metadata}_redis_valkey_{hits,gets,sets,get_errors,set_errors,get_seconds,set_seconds}`
 
 ---
