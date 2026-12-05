@@ -2,6 +2,7 @@ package mak
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -61,9 +62,12 @@ func (m *Middleware) forwardSingleFlightCallback(r, rc *http.Request, next http.
 				m.setEtag(rec, entry)
 			}
 
-			keyWithVary := cache.GenerateKey(r, m.Key, md.Vary)
-			md.Variants = append(md.Variants, keyWithVary)
-			res.stored = m.setEntry(newCtx, keyWithVary, entry) == nil
+			keyWithVary := cache.GenerateKey(rc, m.Key, md.Vary)
+			err := m.updateEntry(r.Context(), keyWithVary, entry)
+			if err != nil {
+				m.Logger.Error("failed to update entry", slog.String("key", keyWithVary), slog.String("error", err.Error()))
+			}
+			res.stored = err == nil
 		}
 		res.entry = entry
 		md.Unlock()

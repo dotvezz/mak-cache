@@ -153,7 +153,7 @@ func (m *Middleware) forward(
 
 	res := m.forwardSingleFlight(r, rc, next, requestTime, meta, cacheStatus.Key)
 
-	if cacheStatus.Collapsed && res.entry != nil && res.entry.Vary != nil {
+	if res.collapsed && res.entry != nil && res.entry.Vary != nil {
 		// If the response has a Vary header, we need to generate a new key with that incorporated
 		// For now, we're retrying the request with the new key.
 		r = rc.Clone(r.Context())
