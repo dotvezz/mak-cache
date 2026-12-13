@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"io"
 	"time"
+	"unsafe"
 )
 
 var (
 	entrySignature    = [4]byte{'e', 'n', 't', 'r'}
 	metadataSignature = [4]byte{'m', 'e', 't', 'a'}
+	groupSignature    = [4]byte{'g', 'r', 'u', 'p'}
 )
 
 const (
-	entryV1 uint8 = 1
-	metaV1  uint8 = 1
+	v1 uint8 = 1
 )
 
 type Writer interface {
@@ -148,8 +149,8 @@ func decodeString(r Reader) (_ string, err error) {
 		return "", err
 	}
 	v := make([]byte, l)
-	_, err = r.Read(v)
-	return string(v), err
+	_, err = io.ReadFull(r, v)
+	return unsafe.String(unsafe.SliceData(v), len(v)), err
 }
 
 func decodeTime(r Reader) (_ time.Time, err error) {
@@ -168,169 +169,4 @@ func decodeBool(r Reader) (_ bool, err error) {
 		return false, err
 	}
 	return i > 0, nil
-}
-
-func (e *Entry) MarshalTo(buf Writer) (err error) {
-	err = binary.Write(buf, binary.BigEndian, entrySignature)
-	if err != nil {
-		return err
-	}
-	err = buf.WriteByte(entryV1)
-	if err != nil {
-		return err
-	}
-
-	err = e.Metadata.MarshalTo(buf)
-	if err != nil {
-		return err
-	}
-
-	err = encodeHeaders(buf, e.Headers)
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(buf, binary.BigEndian, uint16(e.Status))
-	if err != nil {
-		return err
-	}
-	err = binary.Write(buf, binary.BigEndian, uint64(len(e.Body)))
-	if err != nil {
-		return err
-	}
-	_, err = buf.Write(e.Body)
-	return err
-}
-
-func (e *Entry) Unmarshal(r Reader) (err error) {
-	if err = checkSignature(r, entrySignature); err != nil {
-		return err
-	}
-
-	if err = checkVersion(r, entryV1); err != nil {
-		return err
-	}
-
-	err = e.Metadata.Unmarshal(r)
-	if err != nil {
-		return err
-	}
-
-	e.Headers, err = decodeHeaders(r)
-	if err != nil {
-		return err
-	}
-
-	{
-		var status uint16
-		err = binary.Read(r, binary.BigEndian, &status)
-		if err != nil {
-			return err
-		}
-		e.Status = int(status)
-	}
-
-	{
-		var lenBody uint64
-		err = binary.Read(r, binary.BigEndian, &lenBody)
-		if err != nil {
-			return err
-		}
-
-		e.Body = make([]byte, lenBody)
-		_, err = r.Read(e.Body)
-		if err != nil {
-			return err
-		}
-	}
-
-	return err
-}
-
-func (m *Metadata) MarshalTo(buf Writer) (err error) {
-	err = binary.Write(buf, binary.BigEndian, metadataSignature)
-	if err != nil {
-		return err
-	}
-	err = buf.WriteByte(metaV1)
-	if err != nil {
-		return err
-	}
-
-	err = encodeString(buf, m.ETag)
-	if err != nil {
-		return err
-	}
-	err = encodeStringSlice(buf, m.Vary)
-	if err != nil {
-		return err
-	}
-	err = encodeStringSlice(buf, m.CacheControl)
-	if err != nil {
-		return err
-	}
-
-	err = binary.Write(buf, binary.BigEndian, m.Expires.UnixMilli())
-	if err != nil {
-		return err
-	}
-	err = binary.Write(buf, binary.BigEndian, m.Date.UnixMilli())
-	if err != nil {
-		return err
-	}
-	err = encodeBool(buf, m.NeedsRevalidation)
-	if err != nil {
-		return err
-	}
-	err = encodeStringSlice(buf, m.Variants)
-	if err != nil {
-		return err
-	}
-
-	return err
-}
-
-func (m *Metadata) Unmarshal(r Reader) (err error) {
-	if err = checkSignature(r, metadataSignature); err != nil {
-		return err
-	}
-
-	b, err := r.ReadByte()
-	if err != nil {
-		return err
-	}
-	if b != metaV1 {
-		return fmt.Errorf("unsupported version %d", b)
-	}
-
-	m.ETag, err = decodeString(r)
-	if err != nil {
-		return err
-	}
-	m.Vary, err = decodeStringSlice(r)
-	if err != nil {
-		return err
-	}
-	m.CacheControl, err = decodeStringSlice(r)
-	if err != nil {
-		return err
-	}
-	m.Expires, err = decodeTime(r)
-	if err != nil {
-		return err
-	}
-	m.Date, err = decodeTime(r)
-	if err != nil {
-		return err
-	}
-	m.NeedsRevalidation, err = decodeBool(r)
-	if err != nil {
-		return err
-	}
-	m.Variants, err = decodeStringSlice(r)
-	if err != nil {
-		return err
-	}
-
-	return err
 }

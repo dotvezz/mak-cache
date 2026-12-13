@@ -15,7 +15,22 @@ type metadataResult struct {
 	found    bool
 }
 
-func (m *Middleware) getMetadata(ctx context.Context, key string) (r metadataResult) {
+func (m *Middleware) getMetadata(ctx context.Context, key string) (meta *cache.Metadata, found, collapsed bool) {
+	doCh := m.metadataSingleFlightGroup.DoChan(key, func() (any, error) {
+		return m.getMetadataCallback(context.WithoutCancel(ctx), key), nil
+	})
+
+	select {
+	case res := <-doCh:
+		mResult := res.Val.(metadataResult)
+		meta, found = mResult.metadata, mResult.found
+		collapsed = res.Shared
+	}
+
+	return meta, found, collapsed
+}
+
+func (m *Middleware) getMetadataCallback(ctx context.Context, key string) (r metadataResult) {
 	// Prefixing the key with "m" to avoid possible collisions with entry keys, since it's possible to configure a
 	// shared storage backend
 	key = "m" + key
@@ -82,12 +97,27 @@ func (m *Middleware) updateMetadata(ctx context.Context, key string, md *cache.M
 	return m.metadataStorage.Update(ctx, key, md)
 }
 
+func (m *Middleware) getEntry(ctx context.Context, key string) (entry *cache.Entry, found bool, collapsed bool) {
+	entryCh := m.entrySingleFlightGroup.DoChan(key, func() (any, error) {
+		return m.getEntryCallback(context.WithoutCancel(ctx), key), nil
+	})
+
+	select {
+	case res := <-entryCh:
+		mResult := res.Val.(entryResult)
+		entry, found = mResult.entry, mResult.found
+		collapsed = res.Shared
+	}
+
+	return entry, found, collapsed
+}
+
 type entryResult struct {
 	entry *cache.Entry
 	found bool
 }
 
-func (m *Middleware) getEntry(ctx context.Context, key string) (er entryResult) {
+func (m *Middleware) getEntryCallback(ctx context.Context, key string) (er entryResult) {
 	// Prefixing the key with "e" to avoid possible collisions with metadata keys, since it's possible to configure a
 	// shared storage backend
 	key = "e" + key
@@ -112,9 +142,32 @@ func (m *Middleware) setEntry(ctx context.Context, key string, entry *cache.Entr
 }
 
 func (m *Middleware) updateEntry(ctx context.Context, key string, entry *cache.Entry) error {
-
 	// Prefixing the key with "e" to avoid possible collisions with metadata keys, since it's possible to configure a
 	// shared storage backend
 	key = "e" + key
 	return m.entryStorage.Update(ctx, key, entry)
 }
+
+//
+//func (m *Middleware) getGroup(ctx context.Context, origin, name string) *cache.Group {
+//
+//}
+//
+//func (m *Middleware) getGroupCallback(ctx context.Context, origin, name string) *cache.Group {
+//	key := origin + name
+//	g, err := m.groupStorage.Get(ctx, key)
+//
+//	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+//		// If the group isn't found, we want to create a group at revision 0
+//		g = &cache.Group{
+//			Revision: 0,
+//			Origin:   origin,
+//			Name:     name,
+//			// TODO: Configurable eviction timing - current default is the end of time
+//		}
+//
+//		err = m.groupStorage.Set(ctx, key, g)
+//	}
+//
+//	return g
+//}

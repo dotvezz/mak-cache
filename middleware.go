@@ -37,12 +37,14 @@ type Middleware struct {
 	metrics
 
 	metadataStorage storage.Provider[*cache.Metadata]
+	groupStorage    storage.Provider[*cache.Group]
 	entryStorage    storage.Provider[*cache.Entry]
 
 	fwdSingleflightGroup        *singleflight.Group
 	revalidateSingleFlightGroup *singleflight.Group
 	metadataSingleFlightGroup   *singleflight.Group
 	entrySingleFlightGroup      *singleflight.Group
+	groupSingleFlightGroup      *singleflight.Group
 }
 
 type options struct {
@@ -98,6 +100,7 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 		revalidateSingleFlightGroup: new(singleflight.Group),
 		metadataSingleFlightGroup:   new(singleflight.Group),
 		entrySingleFlightGroup:      new(singleflight.Group),
+		groupSingleFlightGroup:      new(singleflight.Group),
 	}
 
 	if p, ok := storage.SharedStorageProviders[o.configKey]; ok && p != nil {
@@ -267,21 +270,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		return
 	}
 
-	cacheStatus.Key = cache.GenerateKey(r, m.Key, nil)
+	keygen := cache.NewKeygen(r, &m.Config)
+	cacheStatus.Key = keygen.String()
 
-	doCh := m.metadataSingleFlightGroup.DoChan(cacheStatus.Key, func() (any, error) {
-		return m.getMetadata(context.WithoutCancel(r.Context()), cacheStatus.Key), nil
-	})
+	var meta *cache.Metadata
+	var found bool
 
-	var (
-		meta  *cache.Metadata
-		found bool
-	)
-	select {
-	case res := <-doCh:
-		mResult := res.Val.(metadataResult)
-		meta, found = mResult.metadata, mResult.found
-	}
+	meta, found, _ = m.getMetadata(context.WithoutCancel(r.Context()), cacheStatus.Key)
 
 	if !requests.IsSafeMethod(r.Method) {
 		cacheStatus.FwdMethod = true
@@ -310,21 +305,11 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	}
 
 	if len(meta.Vary) > 0 {
-		cacheStatus.Key = cache.GenerateKey(r, m.Key, meta.Vary)
+		cacheStatus.Key = keygen.WithVary(meta.Vary).String()
 	}
 
 	var entry *cache.Entry
-
-	entryCh := m.entrySingleFlightGroup.DoChan(cacheStatus.Key, func() (any, error) {
-		return m.getEntry(context.WithoutCancel(r.Context()), cacheStatus.Key), nil
-	})
-
-	select {
-	case res := <-entryCh:
-		mResult := res.Val.(entryResult)
-		entry, found = mResult.entry, mResult.found
-		cacheStatus.Collapsed = res.Shared
-	}
+	entry, found, cacheStatus.Collapsed = m.getEntry(r.Context(), cacheStatus.Key)
 
 	if !found {
 		if len(meta.Vary) > 0 {

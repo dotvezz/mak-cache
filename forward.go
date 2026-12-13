@@ -158,12 +158,11 @@ func (m *Middleware) forward(
 		// For now, we're retrying the request with the new key.
 		r = rc.Clone(r.Context())
 
-		keyWithVary := cache.GenerateKey(r, m.Key, res.entry.Vary)
+		keyWithVary := cache.NewKeygen(r, &m.Config).WithVary(res.entry.Vary).String()
 		if keyWithVary != cacheStatus.Key {
 			res = m.forwardSingleFlight(r, rc, next, requestTime, meta, keyWithVary)
 			cacheStatus.Key = keyWithVary
 		}
-
 	}
 
 	if entry != nil && res.entry != nil && isStaleEligibleErrorStatus(res.entry.Status) {

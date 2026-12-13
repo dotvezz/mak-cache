@@ -6,17 +6,56 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dotvezz/mak-cache/config"
 	"github.com/dotvezz/mak-cache/headers"
 )
 
-func GenerateKey(r *http.Request, cfg config.CacheKeyConfig, vary []string) string {
-	if r == nil {
+type Keygen struct {
+	cfg *config.Config
+
+	req    *http.Request
+	vary   []string
+	groups []Group
+
+	memoized string
+}
+
+func NewKeygen(req *http.Request, cfg *config.Config) *Keygen {
+	return &Keygen{
+		cfg: cfg,
+		req: req,
+	}
+}
+
+func (k *Keygen) WithVary(vary []string) *Keygen {
+	if !slices.Equal(vary, k.vary) {
+		k.memoized = ""
+		k.vary = vary
+	}
+	return k
+}
+
+func (k *Keygen) WithGroups(groups []Group) *Keygen {
+	if !slices.Equal(groups, k.groups) {
+		k.memoized = ""
+		k.groups = groups
+	}
+	return k
+}
+
+func (k *Keygen) String() string {
+	if k.memoized != "" {
+		return k.memoized
+	}
+
+	if k.req == nil || k.cfg == nil {
 		return ""
 	}
-	cs := cfg.ResolveComponents()
+
+	cs := k.cfg.Key.ResolveComponents()
 	sb := strings.Builder{}
 
 	usedHeaders := make(map[string]struct{})
@@ -24,18 +63,18 @@ func GenerateKey(r *http.Request, cfg config.CacheKeyConfig, vary []string) stri
 	for i := range cs {
 		switch cs[i] {
 		case "scheme":
-			sb.WriteString(r.URL.Scheme)
+			sb.WriteString(k.req.URL.Scheme)
 		case "host":
-			host, _, _ := strings.Cut(r.URL.Host, ":")
+			host, _, _ := strings.Cut(k.req.URL.Host, ":")
 			sb.WriteString(strings.ToLower(host))
 		case "port":
-			sb.WriteString(strings.ToLower(afterDelim(r.URL.Host, ':')))
+			sb.WriteString(strings.ToLower(afterDelim(k.req.URL.Host, ':')))
 		case "method":
-			sb.WriteString(r.Method)
+			sb.WriteString(k.req.Method)
 		case "path":
-			sb.WriteString(r.URL.Path)
+			sb.WriteString(k.req.URL.Path)
 		case "query":
-			sb.WriteString(buildQueryString(r, cfg))
+			sb.WriteString(buildQueryString(k.req, k.cfg.Key))
 		default:
 			c := strings.SplitN(cs[i], ".", 2)
 			if len(c) < 2 {
@@ -45,27 +84,27 @@ func GenerateKey(r *http.Request, cfg config.CacheKeyConfig, vary []string) stri
 			case "header":
 				hk := http.CanonicalHeaderKey(c[1])
 				h := headers.Generic{}
-				h.FromHeaders(r.Header[hk])
+				h.FromHeaders(k.req.Header[hk])
 				sb.WriteString(hk)
 				sb.WriteString("=")
 				sb.WriteString(h.String())
 				usedHeaders[hk] = struct{}{}
 			case "query":
-				k := c[1]
-				v := r.URL.Query().Get(k)
-				sb.WriteString(k)
+				key := c[1]
+				v := k.req.URL.Query().Get(key)
+				sb.WriteString(key)
 				sb.WriteString("=")
 				sb.WriteString(v)
 			}
 		}
 	}
 
-	if len(vary) > 0 {
-		for i := range vary {
-			hk := http.CanonicalHeaderKey(vary[i])
+	if len(k.vary) > 0 {
+		for i := range k.vary {
+			hk := http.CanonicalHeaderKey(k.vary[i])
 			if _, ok := usedHeaders[hk]; !ok {
 				h := headers.Generic{}
-				h.FromHeaders(r.Header[hk])
+				h.FromHeaders(k.req.Header[hk])
 				sb.WriteString(hk)
 				sb.WriteString("=")
 				sb.WriteString(h.String())
@@ -73,10 +112,18 @@ func GenerateKey(r *http.Request, cfg config.CacheKeyConfig, vary []string) stri
 		}
 	}
 
+	if len(k.groups) > 0 {
+		for i := range k.groups {
+			sb.WriteString(k.groups[i].Name)
+			sb.WriteString("=")
+			sb.WriteString(strconv.Itoa(int(k.groups[i].Revision)))
+		}
+	}
+
 	// TODO: configurable hash functions
 	hash := md5.Sum([]byte(sb.String()))
-	s := hex.EncodeToString(hash[:])
-	return s
+	k.memoized = hex.EncodeToString(hash[:])
+	return k.memoized
 }
 
 func afterDelim(s string, delim byte) string {
