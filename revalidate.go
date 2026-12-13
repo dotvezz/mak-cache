@@ -98,10 +98,16 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 				m.setEtag(rec, entry)
 			}
 
-			keyWithVary := cache.GenerateKey(rClone, m.Config.Key, meta.Vary)
-			err = m.updateEntry(r.Context(), keyWithVary, entry)
+			// When storing/updating the entry, we always want its key to incorporate vary headers.
+			keygen := cache.NewKeygen(rClone, &m.Config).WithVary(meta.Vary)
+
+			if m.Groups.Enabled() {
+				// TODO: Groups
+				//keygen.WithGroups()
+			}
+			err = m.updateEntry(r.Context(), keygen.String(), entry)
 			if err != nil {
-				m.Logger.Error("failed to update entry", slog.String("key", keyWithVary), slog.String("error", err.Error()))
+				m.Logger.Error("failed to update entry", slog.String("key", keygen.String()), slog.String("error", err.Error()))
 			}
 			res.stored = err == nil
 		}

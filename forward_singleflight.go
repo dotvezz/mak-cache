@@ -62,10 +62,16 @@ func (m *Middleware) forwardSingleFlightCallback(r, rc *http.Request, next http.
 				m.setEtag(rec, entry)
 			}
 
-			keyWithVary := cache.GenerateKey(rc, m.Key, md.Vary)
-			err := m.updateEntry(r.Context(), keyWithVary, entry)
+			// When storing/updating the entry, we always want its key to incorporate vary headers.
+			keygen := cache.NewKeygen(rc, &m.Config).WithVary(md.Vary)
+
+			if m.Groups.Enabled() {
+				// TODO: Groups
+				//keygen.WithGroups()
+			}
+			err := m.updateEntry(r.Context(), keygen.String(), entry)
 			if err != nil {
-				m.Logger.Error("failed to update entry", slog.String("key", keyWithVary), slog.String("error", err.Error()))
+				m.Logger.Error("failed to update entry", slog.String("key", keygen.String()), slog.String("error", err.Error()))
 			}
 			res.stored = err == nil
 		}

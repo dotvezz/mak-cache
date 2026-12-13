@@ -309,6 +309,24 @@ type HeadersConfig struct {
 	OverrideClientCacheControl bool `json:"override_client_cache_control" yaml:"override_client_cache_control"`
 }
 
+type GroupsConfig struct {
+	// Disable disables all handling of Cache-Group  and related headers, including  storage in metadata, group purging,
+	// etc. Disabling breaks compliance with RFC 9875.
+	//
+	// If you are unsure, leave it alone. Cache Group features are helpful in many scenarios with minimal overhead. If
+	// your upstreams support this feature, you likely want to use it. If they don't, it costs you very little to leave
+	// it enabled.
+	//
+	// If you're sure you don't need it, go ahead and disable it.
+	Disable bool `json:"disable" yaml:"disable"`
+
+	// TODO: Adapter options for Cache-Tag, Surrogate-Key, etc.
+}
+
+func (c *GroupsConfig) Enabled() bool {
+	return !c.Disable
+}
+
 type Config struct {
 	Timing     TimingConfig     `json:"timing" yaml:"timing"`
 	ETag       ETagConfig       `json:"etag" yaml:"etag"`
@@ -318,6 +336,7 @@ type Config struct {
 	Prometheus PrometheusConfig `json:"prometheus" yaml:"prometheus"`
 	Headers    HeadersConfig    `json:"headers" yaml:"headers"`
 	Forward    ForwardConfig    `json:"forward" yaml:"forward"`
+	Groups     GroupsConfig     `json:"groups" yaml:"groups"`
 
 	// StatusTimings allows negative caching for the given HTTP status codes, even if they are not typically cacheable
 	StatusTimings map[int]StatusTimingConfig `json:"status_timings,omitempty" yaml:"status_timings,omitempty"`
