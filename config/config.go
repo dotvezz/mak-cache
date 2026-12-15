@@ -47,14 +47,6 @@ type CacheKeyConfig struct {
 	NoQuerySort bool `json:"no_query_sort" yaml:"no_query_sort"`
 }
 
-type CoalesceConfig struct {
-	// Disable disables coalescing of cache requests. Generally this is not recommended.
-	// Coalescing requests blocks concurrent requests until the first one completes, then multiplexes the response down
-	// to all waiting downstream connections. It is an important strategy for preventing cache stampedes and protecting
-	// origin backends.
-	Disable bool `json:"disable" yaml:"disable"`
-}
-
 // StorageConfig holds the configuration for a single instance of a storage provider. Each field is mutually exclusive;
 // only one field can be non-nil for a single storage instance.
 type StorageConfig struct {
@@ -331,7 +323,6 @@ type Config struct {
 	Timing     TimingConfig     `json:"timing" yaml:"timing"`
 	ETag       ETagConfig       `json:"etag" yaml:"etag"`
 	Key        CacheKeyConfig   `json:"key" yaml:"key"`
-	Coalesce   CoalesceConfig   `json:"coalesce" yaml:"coalesce"`
 	Refresh    RefreshConfig    `json:"refresh" yaml:"refresh"`
 	Prometheus PrometheusConfig `json:"prometheus" yaml:"prometheus"`
 	Headers    HeadersConfig    `json:"headers" yaml:"headers"`

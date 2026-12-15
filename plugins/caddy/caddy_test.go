@@ -29,14 +29,17 @@ func TestParseFromCustomHelper(t *testing.T) {
 			strip_query_params query1 query2
 			no_query_sort true
 		}
-		coalesce {
-			disable false
-		}
 		storage otter {
 			memory_limit 5000000
 		}
 		metadata_storage otter {
 			memory_limit 10000000
+		}
+		group_data_storage otter {
+			memory_limit 5000000
+		}
+		cache_groups {
+			disable true
 		}
 		refresh {
 			disable true
@@ -100,14 +103,6 @@ func TestParseFromCustomHelper(t *testing.T) {
 		t.Errorf("expected Key %+v, got %+v", expectedKey, cfg.Key)
 	}
 
-	// Verify Coalesce
-	expectedCoalesce := config.CoalesceConfig{
-		Disable: false,
-	}
-	if !reflect.DeepEqual(cfg.Coalesce, expectedCoalesce) {
-		t.Errorf("expected Coalesce %+v, got %+v", expectedCoalesce, cfg.Coalesce)
-	}
-
 	// Verify Storage
 	if len(cfg.Storage) != 1 {
 		t.Fatalf("expected 1 storage config, got %v", len(cfg.Storage))
@@ -124,6 +119,23 @@ func TestParseFromCustomHelper(t *testing.T) {
 	m := cfg.MetadataStorage[0]
 	if m.Otter == nil {
 		t.Fatal("expected MetadataStorage.Otter to not be nil")
+	}
+
+	// Verify GroupDataStorage
+	if len(cfg.GroupDataStorage) != 1 {
+		t.Fatalf("expected 1 group data storage config, got %v", len(cfg.GroupDataStorage))
+	}
+	g := cfg.GroupDataStorage[0]
+	if g.Otter == nil {
+		t.Fatal("expected GroupDataStorage.Otter to not be nil")
+	}
+
+	// Verify Groups
+	expectedGroups := config.GroupsConfig{
+		Disable: true,
+	}
+	if !reflect.DeepEqual(cfg.Groups, expectedGroups) {
+		t.Errorf("expected Groups %+v, got %+v", expectedGroups, cfg.Groups)
 	}
 
 	// Verify Refresh
@@ -191,6 +203,22 @@ func TestParseFromCustomHelperErrors(t *testing.T) {
 			name: "invalid prometheus arguments",
 			input: `cache {
 				prometheus prefix1 prefix2
+			}`,
+		},
+		{
+			name: "unknown cache_groups subkey",
+			input: `cache {
+				cache_groups {
+					unknown_subkey true
+				}
+			}`,
+		},
+		{
+			name: "invalid cache_groups disable bool",
+			input: `cache {
+				cache_groups {
+					disable invalid_bool
+				}
 			}`,
 		},
 	}

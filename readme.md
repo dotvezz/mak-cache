@@ -31,6 +31,16 @@ AI-assisted.
 
 ---
 
+## Caddy Plugin
+
+`mak-cache` includes a native plugin for Caddy v2, providing Caddyfile directives and global configuration blocks.
+
+For complete Caddy documentation, installation steps, and Caddyfile examples, see
+the [Caddy Plugin README](plugins/caddy/readme.md).
+
+---
+
+
 ## Features
 
 - **Standards Compliance by Default**:
@@ -46,6 +56,9 @@ AI-assisted.
       content within the revalidation window while refreshing asynchronously in the background.
     - **[RFC 9211](https://www.rfc-editor.org/rfc/rfc9211.html)** (Cache-Status HTTP Header): Standardized response
       header indicating cache hit/miss status, forward reasons, TTL, key, and collapsing.
+    - **[RFC 9875](https://www.rfc-editor.org/rfc/rfc9875.html)** (Cache-Groups): Supports `Cache-Groups` and
+      `Cache-Group-Invalidation` response headers to associate cached entries with logical groups and invalidate all
+      entries in a group upon matching origin responses or unsafe requests.
     - **Automatic Invalidation (RFC 9211 §4.4)**: Automatically marks entries and their `Vary`-linked variants for
       revalidation upon successful unsafe HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`).
 - **Configurable Behavior if Strict Compliance is Undesirable**:
@@ -60,21 +73,24 @@ AI-assisted.
       backing layers automatically promote entries into nearer layers.
     - **Decoupled Metadata Storage**: You can optionally store cache metadata (ETags, Vary headers, expiry times, linked
       keys) independently from response bodies.
+    - **Configurable Group Data Storage**: Cache group revision data for RFC 9875 defaults to a lightweight in-memory
+      hashmap, or can be backed by Otter or Valkey/Redis (e.g., for shared group invalidations across multiple nodes).
+      - Cache-Groups metadata is assumed to never expire. By default, it is kept in-memory in a Go map. In this configuraiton, its maximum size is unbounded and has no LRU eviction. By configuring storage to use Otter, you gain the LRU eviction and size limits provided by Otter.
+      - Most deployments will likely be fine with the default unbounded map, however if you expect to have extreme cache group cardinality then you may want to configure storage to use Otter.
     - **Low-Overhead Serialization**: `mak-cache` ships with a custom high-performance binary serialization format for
       cache storage, minimizing encoding/decoding overhead.
 - **Cache Stampede Protection**:
-    - **Request Coalesce / Collapsing**: Uses singleflight deduplication on upstream forward requests and revalidations.
-      Concurrent identical requests wait for a single origin roundtrip, broadcasting the response downstream.
-    - **TTL Splay / Jitter**: Configurable downstream TTL jitter to prevent client synchronization triggering thundering
-      herds.
-- **Advanced Cache Keying & Normalization**:
+    - **Request Coalesce / Collapsing**: Aggressively coalesces requests, metadata and entry storage fetches, and revalidation calls to upstream origins.
+    - **TTL Splay / Jitter**: Configurable downstream TTL jitter to prevent thundering herds triggered by client synchronization.
+- **Advanced Cache Key Generation w/ Canonicalization**:
+    - Configurable Key Hashing (MD5 dby efault, configurable to CRC32 or SHA256) 
     - Configurable key components: `scheme`, `host`, `port`, `method`, `path`, `query`, and arbitrary request headers
       (`header.<Name>`).
-    - Request header canonicalization (`Accept`, `Accept-Language`, `Cache-Control`, and `Accept-Encoding` ranked by
-      compression algorithms) to maximize cache hit rates and prevent key fragmentation.
-    - Full `Vary` header support with dynamic secondary cache key generation.
+    - Request header canonicalization (`Accept`, `Accept-Language`, `Cache-Control`, ordered `Cache-Groups`, and  `Accept-Encoding` ranked by compression algorithms) to minimize bytes across the wire, maximize cache hit rates, and prevent key fragmentation.
+    - Full `Vary` response header support with dynamic secondary cache key generation.
+    - Full RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation` support.
 - **Validation & Conditional Requests**:
-    - Provides `If-None-Match` conditional requests, as well as performing `If-None-Match` conditional revalidation for
+    - Handles `If-None-Match` conditional requests, as well as performing `If-None-Match` conditional revalidation for
       stored values.
     - Automatic generation of `304 Not Modified` responses for downstream clients.
     - On-the-fly ETag generation when missing from origin responses (MD5 default, CRC32, or SHA256).
@@ -94,7 +110,8 @@ protocol:
 
 - **Entries** (`entr\x01`): Serializes headers, status code, metadata, and raw body.
 - **Metadata** (`meta\x01`): Serializes ETag, Vary headers, Cache-Control directives, timestamps (`Expires`, `Date`),
-  revalidation flags, and linked Vary keys.
+  revalidation flags, linked Vary keys, and Cache-Groups.
+- **Group Data** (`grup\x01`): Serializes cache group names and revision numbers for RFC 9875 invalidation.
 
 ### Tiered Storage & Read-Through Promotion
 
@@ -200,7 +217,7 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 			},
 
 			// Negative caching for error statuses
-			StatusTimings: map[int]config.TimingConfig{
+			StatusTimings: map[int]config.StatusTimingConfig{
 				http.StatusNotFound: {
 					TTL: 30 * time.Second,
 				},
@@ -233,16 +250,25 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 				},
 			},
 
+			// Optional storage for RFC 9875 Cache-Groups revision data (defaults to in-memory hashmap)
+			GroupDataStorage: []config.StorageConfig{
+				{
+					Valkey: &config.ValkeyConfig{
+						Address: "localhost:6379",
+					},
+				},
+			},
+
+			// RFC 9875 Cache-Groups handling (enabled by default)
+			Groups: config.GroupsConfig{
+				Disable: false,
+			},
+
 			// Cache key configuration
 			Key: config.CacheKeyConfig{
 				Components:       []string{"host", "path", "query"},
 				StripQueryParams: []string{"utm_source", "utm_medium", "utm_campaign", "fbclid"},
 				NoQuerySort:      false, // Normalized query parameter ordering
-			},
-
-			// Stampede protection
-			Coalesce: config.CoalesceConfig{
-				Disable: false, // Collapse concurrent misses into a single origin request
 			},
 
 			// Asynchronous background refresh
@@ -307,15 +333,6 @@ Cache-Status: github.com/dotvezz/mak-cache; hit; ttl=540; key=1da3b6a6967c85e0e8
 
 ---
 
-## Caddy Plugin
-
-`mak-cache` includes a native plugin for Caddy v2, providing Caddyfile directives and global configuration blocks.
-
-For complete Caddy documentation, installation steps, and Caddyfile examples, see
-the [Caddy Plugin README](plugins/caddy/readme.md).
-
----
-
 ## Prometheus Metrics
 
 Prometheus metrics are enabled when both `Prometheus.Prefix` is non-empty and a `prometheus.Registerer` is supplied via `mak.WithPrometheusRegistrer(reg)` (in the Caddy plugin, Caddy's metrics registry is wired up automatically).
@@ -338,37 +355,40 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 
 ## Configuration Reference
 
-| Struct Field                         | Type                   | Default                     | Description                                                                                              |
-|--------------------------------------|------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------|
-| `Timing.TTL`                         | `time.Duration`        | `0`                         | Default time-to-live for cache entries when origin specifies no directives.                              |
-| `Timing.MaxStale`                    | `time.Duration`        | `0`                         | Stale-While-Revalidate window allowing stale responses during background refresh.                        |
-| `Timing.TTLSplay`                    | `time.Duration`        | `0`                         | Maximum random duration added to downstream TTL to prevent stampedes.                                    |
-| `StatusTimings`                      | `map[int]TimingConfig` | `nil`                       | Custom timing rules for specific HTTP status codes (e.g. 404, 500).                                      |
-| `Storage`                            | `[]StorageConfig`      | `nil`                       | One or more storage providers (`Otter` or `Valkey`). Multiple providers form a layered cache.            |
-| `Storage[].Otter.MemoryLimit`        | `uint64`               | `0`                         | Maximum memory limit in bytes for an Otter in-memory storage tier.                                       |
-| `Storage[].Valkey.Address`           | `string`               | `""`                        | Network address (`host:port`) for a Valkey/Redis storage tier.                                           |
-| `Storage[].Valkey.Timeout`           | `time.Duration`        | `50ms`                      | Per-operation timeout for Valkey/Redis `Get`/`Set` calls.                                                |
-| `MetadataStorage`                    | `[]StorageConfig`      | `nil`                       | Independent storage providers for metadata index lookups.                                                |
-| `Key.Components`                     | `[]string`             | `["host", "path", "query"]` | Components forming the cache key (`scheme`, `host`, `port`, `method`, `path`, `query`, `header.<Name>`,  `query.<Name>`). |
-| `Key.StripQueryParams`               | `[]string`             | `nil`                       | Query parameters to strip from the cache key.                                                            |
-| `Key.NoQuerySort`                    | `bool`                 | `false`                     | Disables sorting/normalization of query string parameters.                                               |
-| `Coalesce.Disable`                   | `bool`                 | `false`                     | Disables singleflight request collapsing.                                                                |
-| `Refresh.Disable`                    | `bool`                 | `false`                     | Disables asynchronous background revalidation.                                                           |
-| `Refresh.Timeout`                    | `time.Duration`        | `30s`                       | Maximum duration to wait for background refresh.                                                         |
-| `Forward.Timeout`                    | `time.Duration`        | `30s`                       | Maximum duration to wait for a forwarded upstream origin request.                                        |
-| `ETag.Disable`                       | `bool`                 | `false`                     | Disables ETag handling and generation.                                                                   |
-| `ETag.CRC32`                         | `bool`                 | `false`                     | Use CRC32 for on-the-fly ETag calculation instead of MD5.                                                |
-| `ETag.SHA256`                        | `bool`                 | `false`                     | Use SHA256 for on-the-fly ETag calculation instead of MD5.                                               |
-| `Headers.OverrideOriginCacheControl` | `bool`                 | `false`                     | Overrides origin Cache-Control headers with configured timing (breaks RFC 9111).                         |
-| `Headers.OverrideClientCacheControl` | `bool`                 | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
-| `Prometheus.Prefix`                  | `string`               | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |
+| Struct Field                         | Type                         | Default                     | Description                                                                                              |
+|--------------------------------------|------------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------|
+| `Timing.TTL`                         | `time.Duration`              | `0`                         | Default time-to-live for cache entries when origin specifies no directives.                              |
+| `Timing.MaxStale`                    | `time.Duration`              | `0`                         | Stale-While-Revalidate window allowing stale responses during background refresh.                        |
+| `Timing.TTLSplay`                    | `time.Duration`              | `0`                         | Maximum random duration added to downstream TTL to prevent stampedes.                                    |
+| `Timing.StaleIfError`                | `time.Duration`              | `0`                         | Maximum staleness allowed when serving cached entries on upstream errors (RFC 5861 `stale-if-error`).    |
+| `StatusTimings`                      | `map[int]StatusTimingConfig` | `nil`                       | Custom timing rules for specific HTTP status codes (e.g. 404, 500).                                      |
+| `Storage`                            | `[]StorageConfig`            | `nil`                       | One or more storage providers (`Otter` or `Valkey`). Multiple providers form a layered cache.            |
+| `Storage[].Otter.MemoryLimit`        | `uint64`                     | `0`                         | Maximum memory limit in bytes for an Otter in-memory storage tier.                                       |
+| `Storage[].Valkey.Address`           | `string`                     | `""`                        | Network address (`host:port`) for a Valkey/Redis storage tier.                                           |
+| `Storage[].Valkey.Timeout`           | `time.Duration`              | `50ms`                      | Per-operation timeout for Valkey/Redis `Get`/`Set` calls.                                                |
+| `MetadataStorage`                    | `[]StorageConfig`            | `nil`                       | Independent storage providers for metadata index lookups.                                                |
+| `GroupDataStorage`                   | `[]StorageConfig`            | `nil`                       | Independent storage providers for RFC 9875 group revision data (defaults to an in-memory hashmap).       |
+| `Groups.Disable`                     | `bool`                       | `false`                     | Disables RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation` header handling.                         |
+| `Key.Components`                     | `[]string`                   | `["host", "path", "query"]` | Components forming the cache key (`scheme`, `host`, `port`, `method`, `path`, `query`, `header.<Name>`,  `query.<Name>`). |
+| `Key.StripQueryParams`               | `[]string`                   | `nil`                       | Query parameters to strip from the cache key.                                                            |
+| `Key.NoQuerySort`                    | `bool`                       | `false`                     | Disables sorting/normalization of query string parameters.                                               |
+| `Refresh.Disable`                    | `bool`                       | `false`                     | Disables asynchronous background revalidation.                                                           |
+| `Refresh.Timeout`                    | `time.Duration`              | `30s`                       | Maximum duration to wait for background refresh.                                                         |
+| `Forward.Timeout`                    | `time.Duration`              | `30s`                       | Maximum duration to wait for a forwarded upstream origin request.                                        |
+| `ETag.Disable`                       | `bool`                       | `false`                     | Disables ETag handling and generation.                                                                   |
+| `ETag.CRC32`                         | `bool`                       | `false`                     | Use CRC32 for on-the-fly ETag calculation instead of MD5.                                                |
+| `ETag.SHA256`                        | `bool`                       | `false`                     | Use SHA256 for on-the-fly ETag calculation instead of MD5.                                               |
+| `Headers.OverrideOriginCacheControl` | `bool`                       | `false`                     | Overrides origin Cache-Control headers with configured timing (breaks RFC 9111).                         |
+| `Headers.OverrideClientCacheControl` | `bool`                       | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
+| `Prometheus.Prefix`                  | `string`                     | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |
 
 ---
 
 ## Roadmap
 
-- [ ] Surrogate Key / Cache Tag support for targeted group purges
-- [ ] Cache purge HTTP endpoints
+- [x] RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation`
+  - Implemented instead of vendor-specific `Cache-Tag`, `Surrogate-Key`, etc.
+- [ ] Cache purge admin endpoints
 - [x] Metrics
 - [x] Negative caching
 - [ ] Full-featured conditional request handling beyond `If-None-Match`
