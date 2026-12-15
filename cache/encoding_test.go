@@ -45,7 +45,7 @@ var (
 		},
 	}
 
-	basicGroupMetadata = Group{
+	basicGroupMetadata = GroupData{
 		Name:     "tenant:42:products",
 		Revision: 7,
 	}
@@ -317,7 +317,7 @@ func TestMetadata_MarshalUnmarshal(t *testing.T) {
 func TestGroupMetadata_MarshalUnmarshal(t *testing.T) {
 	tests := []struct {
 		name string
-		gm   Group
+		gm   GroupData
 	}{
 		{
 			name: "Basic GroupMetadata",
@@ -325,11 +325,11 @@ func TestGroupMetadata_MarshalUnmarshal(t *testing.T) {
 		},
 		{
 			name: "Empty GroupMetadata",
-			gm:   Group{},
+			gm:   GroupData{},
 		},
 		{
 			name: "Max Revision and special characters in Key",
-			gm: Group{
+			gm: GroupData{
 				Name:     "org:99/catalog:items\x00utf8:✓",
 				Revision: math.MaxUint16,
 			},
@@ -343,7 +343,7 @@ func TestGroupMetadata_MarshalUnmarshal(t *testing.T) {
 				t.Fatalf("MarshalTo() unexpected error: %v", err)
 			}
 
-			var got Group
+			var got GroupData
 			if err := got.Unmarshal(buf); err != nil {
 				t.Fatalf("Unmarshal() unexpected error: %v", err)
 			}
@@ -358,13 +358,13 @@ func TestGroupMetadata_MarshalUnmarshal(t *testing.T) {
 	}
 
 	t.Run("Unmarshal overwrites existing GroupMetadata fields", func(t *testing.T) {
-		src := Group{}
+		src := GroupData{}
 		buf := bytes.NewBuffer(nil)
 		if err := src.MarshalTo(buf); err != nil {
 			t.Fatal(err)
 		}
 
-		dst := Group{
+		dst := GroupData{
 			Name:     "stale-group-key",
 			Revision: 42,
 		}
@@ -420,7 +420,7 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 
 	t.Run("GroupMetadata invalid signature", func(t *testing.T) {
 		r := bytes.NewReader([]byte("bad_signature"))
-		var gm Group
+		var gm GroupData
 		if err := gm.Unmarshal(r); err == nil {
 			t.Error("expected error for invalid signature, got nil")
 		}
@@ -430,7 +430,7 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 		buf := bytes.NewBuffer(nil)
 		buf.Write(groupSignature[:])
 		buf.WriteByte(99)
-		var gm Group
+		var gm GroupData
 		if err := gm.Unmarshal(buf); err == nil {
 			t.Error("expected error for invalid version, got nil")
 		}
@@ -462,7 +462,7 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 			t.Error("Metadata.Unmarshal accepted GroupMetadata payload")
 		}
 
-		var gm Group
+		var gm GroupData
 		if err := gm.Unmarshal(bytes.NewReader(entryBuf.Bytes())); err == nil {
 			t.Error("GroupMetadata.Unmarshal accepted Entry payload")
 		}
@@ -517,7 +517,7 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 		fullBytes := buf.Bytes()
 
 		for i := 0; i < len(fullBytes); i++ {
-			var gm Group
+			var gm GroupData
 			r := bytes.NewReader(fullBytes[:i])
 			err := gm.Unmarshal(r)
 			if err == nil {
@@ -532,7 +532,7 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 			if err := basicGroupMetadata.MarshalTo(buf); err != nil {
 				t.Fatal(err)
 			}
-			var got Group
+			var got GroupData
 			if err := got.Unmarshal(&chunkedReader{data: buf.Bytes(), maxChunk: 2}); err != nil {
 				t.Fatalf("GroupMetadata.Unmarshal from chunked Reader failed: %v", err)
 			}
@@ -819,7 +819,7 @@ func Benchmark_GroupMetadata_Unmarshal(b *testing.B) {
 	bs := buf.Bytes()
 
 	for b.Loop() {
-		var gm Group
+		var gm GroupData
 		if err := gm.Unmarshal(bytes.NewReader(bs)); err != nil {
 			b.Fatal(err)
 		}
@@ -1015,7 +1015,7 @@ func FuzzGroupMetadata(f *testing.F) {
 		}
 		buf.Reset()
 
-		src := Group{
+		src := GroupData{
 			Name:     key,
 			Revision: revision,
 		}
@@ -1023,7 +1023,7 @@ func FuzzGroupMetadata(f *testing.F) {
 			t.Fatal(err)
 		}
 
-		var got Group
+		var got GroupData
 		if err := got.Unmarshal(buf); err != nil {
 			t.Fatal(err)
 		}

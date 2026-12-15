@@ -18,13 +18,13 @@ type storable interface {
 var (
 	_ storable = (*Entry)(nil)
 	_ storable = (*Metadata)(nil)
-	_ storable = (*Group)(nil)
+	_ storable = (*GroupData)(nil)
 )
 
 func TestGroupMetadata_EvictAt(t *testing.T) {
 	t.Run("non-zero Evict returns configured time", func(t *testing.T) {
 		evict := time.Now().Add(10 * time.Minute)
-		gm := &Group{
+		gm := &GroupData{
 			Name:     "users",
 			Revision: 1,
 			Evict:    evict,
@@ -36,7 +36,7 @@ func TestGroupMetadata_EvictAt(t *testing.T) {
 
 	t.Run("zero Evict returns far-future endOfTime", func(t *testing.T) {
 		now := time.Now()
-		gm := &Group{
+		gm := &GroupData{
 			Name:     "users",
 			Revision: 1,
 		}
@@ -55,8 +55,8 @@ func TestGroupMetadata_EvictAt(t *testing.T) {
 
 func TestGroupMetadata_HeapSize(t *testing.T) {
 	t.Run("computes lazily when not refreshed", func(t *testing.T) {
-		empty := &Group{}
-		withKey := &Group{
+		empty := &GroupData{}
+		withKey := &GroupData{
 			Name:     dyn("group:products"),
 			Revision: 3,
 		}
@@ -73,7 +73,7 @@ func TestGroupMetadata_HeapSize(t *testing.T) {
 	})
 
 	t.Run("caches size until RefreshHeapSize is called", func(t *testing.T) {
-		gm := &Group{
+		gm := &GroupData{
 			Name:     dyn("short"),
 			Revision: 1,
 		}
@@ -105,13 +105,13 @@ func TestGroupMetadata_HeapSizeAccuracy(t *testing.T) {
 	tests := []struct {
 		name      string
 		threshold float64
-		factory   func() *Group
+		factory   func() *GroupData
 	}{
 		{
 			name:      "Minimal / Empty GroupMetadata",
 			threshold: 0.30,
-			factory: func() *Group {
-				gm := &Group{}
+			factory: func() *GroupData {
+				gm := &GroupData{}
 				gm.RefreshHeapSize()
 				return gm
 			},
@@ -119,8 +119,8 @@ func TestGroupMetadata_HeapSizeAccuracy(t *testing.T) {
 		{
 			name:      "Short Group Key",
 			threshold: 0.25,
-			factory: func() *Group {
-				gm := &Group{
+			factory: func() *GroupData {
+				gm := &GroupData{
 					Name:     dyn("users"),
 					Revision: 1,
 				}
@@ -131,8 +131,8 @@ func TestGroupMetadata_HeapSizeAccuracy(t *testing.T) {
 		{
 			name:      "Typical Group Key",
 			threshold: 0.15,
-			factory: func() *Group {
-				gm := &Group{
+			factory: func() *GroupData {
+				gm := &GroupData{
 					Name:     dyn("tenant:12345:group:products:featured"),
 					Revision: 42,
 					Evict:    time.Now().Add(time.Hour),
@@ -144,8 +144,8 @@ func TestGroupMetadata_HeapSizeAccuracy(t *testing.T) {
 		{
 			name:      "Long Group Key (256B)",
 			threshold: 0.10,
-			factory: func() *Group {
-				gm := &Group{
+			factory: func() *GroupData {
+				gm := &GroupData{
 					Name:     dyn(longGroupKey),
 					Revision: math.MaxUint16,
 					Evict:    time.Now().Add(24 * time.Hour),

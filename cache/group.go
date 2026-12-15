@@ -7,11 +7,11 @@ import (
 	"unsafe"
 )
 
-const groupBaseSize = int(unsafe.Sizeof(Group{}))
+const groupBaseSize = int(unsafe.Sizeof(GroupData{}))
 
 var endOfTime = time.Unix(1<<63-62135596801, 999999999)
 
-type Group struct {
+type GroupData struct {
 	heapSize atomic.Int64
 	Name     string
 	Origin   string
@@ -19,14 +19,14 @@ type Group struct {
 	Evict    time.Time
 }
 
-func (g *Group) RefreshHeapSize() {
+func (g *GroupData) RefreshHeapSize() {
 	total := groupBaseSize
 	total += sizeClass(len(g.Name))
 
 	g.heapSize.Store(int64(total))
 }
 
-func (g *Group) HeapSize() (size int) {
+func (g *GroupData) HeapSize() (size int) {
 	if size = int(g.heapSize.Load()); size > 0 {
 		return size
 	}
@@ -36,7 +36,7 @@ func (g *Group) HeapSize() (size int) {
 	return int(g.heapSize.Load())
 }
 
-func (g *Group) MarshalTo(buf Writer) (err error) {
+func (g *GroupData) MarshalTo(buf Writer) (err error) {
 	err = binary.Write(buf, binary.BigEndian, groupSignature)
 	if err != nil {
 		return err
@@ -56,7 +56,7 @@ func (g *Group) MarshalTo(buf Writer) (err error) {
 	return nil
 }
 
-func (g *Group) Unmarshal(r Reader) (err error) {
+func (g *GroupData) Unmarshal(r Reader) (err error) {
 	if err = checkSignature(r, groupSignature); err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (g *Group) Unmarshal(r Reader) (err error) {
 	return binary.Read(r, binary.BigEndian, &g.Revision)
 }
 
-func (g *Group) EvictAt() time.Time {
+func (g *GroupData) EvictAt() time.Time {
 	if g.Evict.IsZero() {
 		return endOfTime
 	}

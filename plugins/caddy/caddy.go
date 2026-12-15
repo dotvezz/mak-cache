@@ -143,6 +143,7 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 			// Provision
 			storage.SharedStorageProviders[hnd.ConfigKey] = nil
 			storage.SharedMetadataProviders[hnd.ConfigKey] = nil
+			storage.SharedGroupDataProviders[hnd.ConfigKey] = nil
 		}
 	}
 

@@ -66,9 +66,11 @@ func (m *Middleware) forwardSingleFlightCallback(r, rc *http.Request, next http.
 			keygen := cache.NewKeygen(rc, &m.Config).WithVary(md.Vary)
 
 			if m.Groups.Enabled() {
-				// TODO: Groups
-				//keygen.WithGroups()
+				gds, gss := m.getEntryGroupData(r2, entry)
+				md.CacheGroups = gss
+				keygen.WithGroups(gds)
 			}
+
 			err := m.updateEntry(r.Context(), keygen.String(), entry)
 			if err != nil {
 				m.Logger.Error("failed to update entry", slog.String("key", keygen.String()), slog.String("error", err.Error()))

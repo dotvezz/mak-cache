@@ -26,6 +26,13 @@ func (m *Middleware) handleAndInvalidate(w http.ResponseWriter, r *http.Request,
 			_ = m.updateEntry(r.Context(), cacheStatus.Key, e)
 		}
 
+		if m.Groups.Enabled() {
+			ss := getGroupsToInvalidate(rec.Header())
+			for _, s := range ss {
+				_ = m.invalidateGroup(r.Context(), getOriginString(r), s)
+			}
+		}
+
 		var md *cache.Metadata
 		if md, found, _ = m.getMetadata(r.Context(), cacheStatus.Key); found && md != nil {
 			for i := range md.Variants {
