@@ -102,8 +102,9 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 			keygen := cache.NewKeygen(rClone, &m.Config).WithVary(meta.Vary)
 
 			if m.Groups.Enabled() {
-				// TODO: Groups
-				//keygen.WithGroups()
+				gds, gss := m.getEntryGroupData(r2, entry)
+				meta.CacheGroups = gss
+				keygen.WithGroups(gds)
 			}
 			err = m.updateEntry(r.Context(), keygen.String(), entry)
 			if err != nil {

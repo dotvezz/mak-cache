@@ -17,6 +17,7 @@ import (
 	"github.com/dotvezz/mak-cache/requests"
 	"github.com/dotvezz/mak-cache/responses"
 	"github.com/dotvezz/mak-cache/storage"
+	"github.com/dotvezz/mak-cache/storage/hashmap"
 	"github.com/dotvezz/mak-cache/storage/otter"
 	"github.com/dotvezz/mak-cache/storage/valkey"
 
@@ -36,9 +37,9 @@ type Middleware struct {
 	config.Config
 	metrics
 
-	metadataStorage storage.Provider[*cache.Metadata]
-	groupStorage    storage.Provider[*cache.Group]
-	entryStorage    storage.Provider[*cache.Entry]
+	metadataStorage  storage.Provider[*cache.Metadata]
+	groupDataStorage storage.Provider[*cache.GroupData]
+	entryStorage     storage.Provider[*cache.Entry]
 
 	fwdSingleflightGroup        *singleflight.Group
 	revalidateSingleFlightGroup *singleflight.Group
@@ -148,6 +149,34 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 
 		if _, ok = storage.SharedMetadataProviders[o.configKey]; ok {
 			storage.SharedMetadataProviders[o.configKey] = h.metadataStorage
+		}
+	}
+
+	if p, ok := storage.SharedGroupDataProviders[o.configKey]; ok && p != nil {
+		// Try to see if there's a registered shared provider for the current config key. This would be if
+		// the config is defined in the global/server block of a Caddy file
+		h.groupDataStorage = p
+	} else {
+		for _, cfg := range h.Config.GroupDataStorage {
+			var store storage.Provider[*cache.GroupData]
+			switch {
+			case cfg.Otter != nil:
+				store, err = otter.NewProvider[*cache.GroupData](*cfg.Otter)
+			case cfg.Valkey != nil:
+				store, err = valkey.NewProvider[cache.GroupData, *cache.GroupData](*cfg.Valkey)
+			}
+			if err != nil {
+				return nil, err
+			}
+			addStorage(&h.groupDataStorage, store)
+		}
+
+		if len(h.Config.GroupDataStorage) == 0 {
+			addStorage(&h.groupDataStorage, hashmap.NewProvider[*cache.GroupData]())
+		}
+
+		if _, ok = storage.SharedGroupDataProviders[o.configKey]; ok {
+			storage.SharedGroupDataProviders[o.configKey] = h.groupDataStorage
 		}
 	}
 
@@ -304,9 +333,16 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		return
 	}
 
-	if len(meta.Vary) > 0 {
-		cacheStatus.Key = keygen.WithVary(meta.Vary).String()
+	if m.Groups.Enabled() {
+		gds := m.getGroupDataFromStrings(r, meta.CacheGroups)
+		keygen.WithGroups(gds)
 	}
+
+	if len(meta.Vary) > 0 {
+		keygen.WithVary(meta.Vary)
+	}
+
+	cacheStatus.Key = keygen.String()
 
 	var entry *cache.Entry
 	entry, found, cacheStatus.Collapsed = m.getEntry(r.Context(), cacheStatus.Key)

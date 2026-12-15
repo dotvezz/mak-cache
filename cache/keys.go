@@ -18,7 +18,7 @@ type Keygen struct {
 
 	req    *http.Request
 	vary   []string
-	groups []Group
+	groups []*GroupData
 
 	memoized string
 }
@@ -38,7 +38,7 @@ func (k *Keygen) WithVary(vary []string) *Keygen {
 	return k
 }
 
-func (k *Keygen) WithGroups(groups []Group) *Keygen {
+func (k *Keygen) WithGroups(groups []*GroupData) *Keygen {
 	if !slices.Equal(groups, k.groups) {
 		k.memoized = ""
 		k.groups = groups

@@ -348,10 +348,14 @@ type Config struct {
 	Storage []StorageConfig `json:"storage" yaml:"storage"`
 
 	// MetadataStorage can optionally be set independently of Storage. If MetadataStorage is defined, it will be used
-	// for using metadata lookups. This is useful, for example, to store a large set of cache key metadata (age,
+	// for metadata lookups. This is useful, for example, to store a large set of cache key metadata (age,
 	// vary headers, ETag values, etc) in memory even if the cache entries themselves are kept on disk, in Redis, or in some other
 	// storage.
 	MetadataStorage []StorageConfig `json:"metadata_storage" yaml:"metadata_storage"`
+
+	// GroupStorage can optionally be set independently of MetadataStorage. If GroupStorage is defined, it will be used
+	// for group data lookups. This is useful, for example, to store a large set of group metadata
+	GroupDataStorage []StorageConfig `json:"group_data_storage" yaml:"group_data_storage"`
 }
 
 func formatDuration(d time.Duration) string {

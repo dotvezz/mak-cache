@@ -16,12 +16,12 @@ type metadataResult struct {
 }
 
 func (m *Middleware) getMetadata(ctx context.Context, key string) (meta *cache.Metadata, found, collapsed bool) {
-	doCh := m.metadataSingleFlightGroup.DoChan(key, func() (any, error) {
+	ch := m.metadataSingleFlightGroup.DoChan(key, func() (any, error) {
 		return m.getMetadataCallback(context.WithoutCancel(ctx), key), nil
 	})
 
 	select {
-	case res := <-doCh:
+	case res := <-ch:
 		mResult := res.Val.(metadataResult)
 		meta, found = mResult.metadata, mResult.found
 		collapsed = res.Shared
@@ -98,12 +98,12 @@ func (m *Middleware) updateMetadata(ctx context.Context, key string, md *cache.M
 }
 
 func (m *Middleware) getEntry(ctx context.Context, key string) (entry *cache.Entry, found bool, collapsed bool) {
-	entryCh := m.entrySingleFlightGroup.DoChan(key, func() (any, error) {
+	ch := m.entrySingleFlightGroup.DoChan(key, func() (any, error) {
 		return m.getEntryCallback(context.WithoutCancel(ctx), key), nil
 	})
 
 	select {
-	case res := <-entryCh:
+	case res := <-ch:
 		mResult := res.Val.(entryResult)
 		entry, found = mResult.entry, mResult.found
 		collapsed = res.Shared
@@ -148,26 +148,43 @@ func (m *Middleware) updateEntry(ctx context.Context, key string, entry *cache.E
 	return m.entryStorage.Update(ctx, key, entry)
 }
 
-//
-//func (m *Middleware) getGroup(ctx context.Context, origin, name string) *cache.Group {
-//
-//}
-//
-//func (m *Middleware) getGroupCallback(ctx context.Context, origin, name string) *cache.Group {
-//	key := origin + name
-//	g, err := m.groupStorage.Get(ctx, key)
-//
-//	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-//		// If the group isn't found, we want to create a group at revision 0
-//		g = &cache.Group{
-//			Revision: 0,
-//			Origin:   origin,
-//			Name:     name,
-//			// TODO: Configurable eviction timing - current default is the end of time
-//		}
-//
-//		err = m.groupStorage.Set(ctx, key, g)
-//	}
-//
-//	return g
-//}
+func (m *Middleware) invalidateGroup(ctx context.Context, origin, name string) error {
+	gd, _ := m.getGroupData(ctx, origin, name)
+
+	gd.Revision++
+	return m.groupDataStorage.Set(ctx, origin+name, gd)
+}
+
+func (m *Middleware) getGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData, collapsed bool) {
+	key := origin + name
+	ch := m.groupSingleFlightGroup.DoChan(key, func() (any, error) {
+		return m.getGroupDataCallback(context.WithoutCancel(ctx), origin, name), nil
+	})
+
+	select {
+	case res := <-ch:
+		gd = res.Val.(*cache.GroupData)
+		collapsed = res.Shared
+	}
+
+	return gd, collapsed
+}
+
+func (m *Middleware) getGroupDataCallback(ctx context.Context, origin, name string) *cache.GroupData {
+	key := origin + name
+	g, err := m.groupDataStorage.Get(ctx, key)
+
+	if err != nil && errors.Is(err, storage.ErrNotFound) {
+		// If the group isn't found, we want to create a group at revision 0
+		g = &cache.GroupData{
+			Revision: 0,
+			Origin:   origin,
+			Name:     name,
+			// TODO: Configurable eviction timing - current default is the end of time
+		}
+
+		err = m.groupDataStorage.Set(ctx, key, g)
+	}
+
+	return g
+}
