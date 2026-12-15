@@ -2,9 +2,19 @@
 
 A high-performance HTTP caching module for [Caddy v2](https://caddyserver.com/) (`http.handlers.mak_cache`), built for real-world use with precision and care.
 
-`mak-cache` brings enterprise-grade HTTP caching to Caddy, featuring multi-tier storage (in-memory + Valkey/Redis), request coalescing (singleflight stampede protection), decoupled metadata indexing, dynamic `Vary` support, RFC 5861 background stale-while-revalidate refreshes, and full RFC 9111 / RFC 9211 compliance.
+`mak-cache` brings broad, enterprise-grade HTTP caching features to Caddy, featuring
+- Full RFC 9111 / RFC 9211 compliance.
+- Dynamic `Vary` response header handling
+- RFC 5861 background stale-while-revalidate refreshes
+- RFC 9875 `Cache-Groups` support with group invalidation
+- Multi-tier storage (in-memory + Valkey/Redis, etc)
+- Decoupled metadata indexing
+- Cache Stampede Protection
+  - Configurable dynamic TTL Splay to prevent thundering herds triggered by client synchronization.
+  - Aggressive coalescing of requests, storage fetches, and revalidation calls to upstream origins.
+- Detailed Prometheus metrics for cache and storage performance measurement
 
-Observed performance under load compares very favorably to Souin and the Souin-based `cache-handler` plugin, offering significantly reduced memory overhead and predictable latencies in-line with NGINX and Varnish.
+Benchmarked against Souin, Varnish, and NGINX. Proven in production. Performance under load compares very favorably to Souin and the Souin-based `caddyserver/cache-handler` plugin, offering significantly reduced memory overhead and stable latencies in-line with industry standard enterprise caching proxies, with minimal configuration and all RFC features supported out-of-the-box.
 
 ---
 
@@ -72,9 +82,6 @@ mak_cache [optional_profile_name] {
 
     status_timings <status_codes...> {
         ttl <duration>
-        max_stale <duration>
-        ttl_splay <duration>
-        stale_if_error <duration>
     }
 
     storage <in_memory|otter> <size>
@@ -82,15 +89,16 @@ mak_cache [optional_profile_name] {
     storage <valkey|redis> <address>
 
     metadata <in_memory|otter|valkey|redis> <config>
+    group_data <in_memory|otter|valkey|redis> <config>
+
+    cache_groups {
+        disable [bool]
+    }
 
     key {
         components <component...>
         strip_query_params <param...>
         no_query_sort [bool]
-    }
-
-    coalesce {
-        disable [bool]
     }
 
     refresh {
@@ -122,13 +130,13 @@ Defines default timing rules applied when the upstream origin does not supply ex
 - `ttl <duration>`: Default TTL for cache entries (e.g., `10m`, `1h`, `750h`).
 - `max_stale <duration>`: Maximum staleness allowed for serving cached entries while revalidating asynchronously in the background (RFC 5861 `stale-while-revalidate`).
 - `ttl_splay <duration>`: Maximum random jitter added to the downstream response `TTL` to prevent synchronized cache expirations across downstream clients.
+- `stale_if_error <duration>`: Maximum staleness allowed for serving cached entries when an upstream origin error occurs (RFC 5861 `stale-if-error`).
 
 #### `status_timings` / `status_timing`
 Configures negative caching and status-specific TTLs for one or more HTTP status codes:
 ```Caddyfile
 status_timings 404 410 {
     ttl 1m
-    max_stale 10s
 }
 
 status_timings 500 502 503 {
@@ -178,6 +186,18 @@ entries valkey localhost:6379
 ```
 *Why use dedicated metadata storage?* It allows Caddy to keep metadata for millions of keys in ultra-fast local memory, avoiding remote Valkey/Redis network hops for cache misses, Vary evaluations, and conditional request checks.
 
+#### `group_data` / `group_data_storage`
+Configures an optional dedicated storage provider for RFC 9875 cache group revision data (`Cache-Groups` / `Cache-Group-Invalidation`).
+```Caddyfile
+group_data valkey localhost:6379
+```
+If omitted, `mak-cache` uses a lightweight in-memory hashmap by default. Configuring Valkey/Redis is useful when sharing group invalidations across multiple Caddy instances, or Otter when you want bounded memory usage with LRU eviction.
+
+#### `cache_groups`
+Controls RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation` header handling (enabled by default):
+- `disable [bool]`: Disables all `Cache-Groups` and `Cache-Group-Invalidation` handling, metadata tracking, and group purging. *(Warning: breaks RFC 9875 compliance).*
+  - This carries some small overhead, and upstream origin support for sending Cache-Groups headers is not universal (it is a fairly recent RFC). It can safely be disabled, however it is recommended to leave enabled.
+
 #### `key`
 Controls how cache keys are computed from incoming requests:
 - `components <list...>`: Ordered list of components included in the key. Defaults to `host path query`. Supported components:
@@ -191,10 +211,6 @@ Controls how cache keys are computed from incoming requests:
   - `header.<Header-Name>`: A specific request header (e.g., `header.Accept`, `header.X-Country-Code`).
 - `strip_query_params <param...>`: Strips specific query string parameters from the cache key (e.g., `utm_source`, `utm_medium`, `utm_campaign`, `fbclid`).
 - `no_query_sort [bool]`: Disables alphabetical sorting of query string parameters. Default is `false` (parameters are sorted to normalize keys).
-
-#### `coalesce`
-Protects origin backends from cache stampedes:
-- `disable [bool]`: When `false` (default), concurrent identical cache-miss requests are collapsed into a single upstream origin request using `singleflight`. Waiting requests receive a multiplexed copy of the origin response. Set to `true` to disable.
 
 #### `refresh`
 Controls asynchronous background revalidation (RFC 5861 `stale-while-revalidate`):

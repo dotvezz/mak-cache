@@ -243,20 +243,6 @@ func parseFromCustomHelper(h caddyfileHelper, c *config.Config) (err error) {
 					return h.Errf("unknown key configuration subkey %q", subKey)
 				}
 			}
-		case "coalesce":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "disable":
-					c.Coalesce.Disable, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown coalesce configuration subkey %q", subKey)
-				}
-			}
 		case "entry_storage", "entries", "storage":
 			s, err := parseStorageConfig(h)
 			if err != nil {
@@ -269,6 +255,26 @@ func parseFromCustomHelper(h caddyfileHelper, c *config.Config) (err error) {
 				return err
 			}
 			c.MetadataStorage = append(c.MetadataStorage, s)
+		case "group_data_storage", "group_data":
+			s, err := parseStorageConfig(h)
+			if err != nil {
+				return err
+			}
+			c.GroupDataStorage = append(c.GroupDataStorage, s)
+		case "cache_groups":
+			nesting := h.Nesting()
+			for h.NextBlock(nesting) {
+				subKey := h.Val()
+				switch subKey {
+				case "disable":
+					c.Groups.Disable, err = parseBoolArg(h)
+					if err != nil {
+						return err
+					}
+				default:
+					return h.Errf("unknown groups configuration subkey %q", subKey)
+				}
+			}
 		case "refresh":
 			nesting := h.Nesting()
 			for h.NextBlock(nesting) {
