@@ -57,8 +57,7 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
     - **[RFC 9211](https://www.rfc-editor.org/rfc/rfc9211.html)** (Cache-Status HTTP Header): Standardized response
       header indicating cache hit/miss status, forward reasons, TTL, key, and collapsing.
     - **[RFC 9875](https://www.rfc-editor.org/rfc/rfc9875.html)** (Cache-Groups): Supports `Cache-Groups` and
-      `Cache-Group-Invalidation` response headers to associate cached entries with logical groups and invalidate all
-      entries in a group upon matching origin responses or unsafe requests.
+      `Cache-Group-Invalidation` response headers.
     - **Automatic Invalidation (RFC 9211 §4.4)**: Automatically marks entries and their `Vary`-linked variants for
       revalidation upon successful unsafe HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`).
 - **Configurable Behavior if Strict Compliance is Undesirable**:
