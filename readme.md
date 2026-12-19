@@ -74,7 +74,7 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
       keys) independently from response bodies.
     - **Configurable Group Data Storage**: Cache group revision data for RFC 9875 defaults to a lightweight in-memory
       hashmap, or can be backed by Otter or Valkey/Redis (e.g., for shared group invalidations across multiple nodes).
-      - Cache-Groups metadata is assumed to never expire. By default, it is kept in-memory in a Go map. In this configuraiton, its maximum size is unbounded and has no LRU eviction. By configuring storage to use Otter, you gain the LRU eviction and size limits provided by Otter.
+      - Cache-Groups metadata is assumed to never expire. By default, it is kept in-memory in a Go map. In this configuraiton, its maximum size is unbounded and has no FIFO/LRU eviction. By configuring storage to use Otter, you gain the S3-FIFO eviction and size limits provided by Otter.
       - Most deployments will likely be fine with the default unbounded map, however if you expect to have extreme cache group cardinality then you may want to configure storage to use Otter.
     - **Low-Overhead Serialization**: `mak-cache` ships with a custom high-performance binary serialization format for
       cache storage, minimizing encoding/decoding overhead.
@@ -99,6 +99,11 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
     - Prometheus metrics support with a configurable prefix, exporting middleware-level request/hit/stale/collapse/error
       counters, TTFB and transfer duration histograms (with native histogram support), and per-tier storage metrics for
       both Otter and Valkey/Redis.
+- **Admin & Invalidation API**:
+    - Programmatic `mak.AdminAPI` handle (`mak.WithAdminAPI`) for inspecting cached resource metadata and invalidating
+      individual resources or RFC 9875 cache groups directly from Go applications.
+    - Native Caddy Admin API integration (`admin.api.mak_cache`) exposing HTTP endpoints for querying and invalidating
+      cached resources and cache groups per cache profile.
 
 ---
 
@@ -108,8 +113,8 @@ Instead of relying on generic serialization formats like bson or gob, `mak-cache
 protocol:
 
 - **Entries** (`entr\x01`): Serializes headers, status code, metadata, and raw body.
-- **Metadata** (`meta\x01`): Serializes ETag, Vary headers, Cache-Control directives, timestamps (`Expires`, `Date`),
-  revalidation flags, linked Vary keys, and Cache-Groups.
+- **Metadata** (`meta\x03`): Serializes ETag, Vary headers, Cache-Control directives, timestamps (`Expires`, `Date`,
+  `Evict`), revalidation flags, and Cache-Groups.
 - **Group Data** (`grup\x01`): Serializes cache group names and revision numbers for RFC 9875 invalidation.
 
 ### Tiered Storage & Read-Through Promotion
@@ -305,6 +310,59 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 
 ---
 
+## Admin API
+
+`mak-cache` exposes a programmatic `mak.AdminAPI` handle for inspecting and invalidating cached resources and RFC 9875 cache groups from Go code. Pass `mak.WithAdminAPI(&admin)` to `mak.New(...)` during setup to bind the handle to the middleware instance.
+
+> For Caddy users, the plugin automatically mounts HTTP endpoints on Caddy's Admin API listener (`/mak_cache/{key}/resources` and `/mak_cache/{key}/groups`). See the [Caddy Plugin README](plugins/caddy/readme.md#admin-api) for endpoint documentation and `curl` examples.
+
+### Available Operations
+
+- **`GetResource(ctx context.Context, r *http.Request) (md *cache.Metadata, found bool)`**
+  Computes the cache key for `r` using the middleware's `Key` configuration (`Components`, `StripQueryParams`, query sorting, etc.) and returns the stored `*cache.Metadata` (`ETag`, `Vary`, `CacheControl`, `Date`, `Expires`, `Evict`, `NeedsRevalidation`, and `CacheGroups`).
+- **`InvalidateResource(ctx context.Context, r *http.Request) error`**
+  Marks the cached metadata matching `r` with `NeedsRevalidation = true`, forcing the next request for that resource to revalidate with the upstream origin before serving. Returns `storage.ErrNotFound` if the resource is not cached.
+- **`GetGroupData(ctx context.Context, tls bool, host, groupName string) (gd *cache.GroupData, found bool)`**
+  Returns RFC 9875 group state (`Name`, `Origin`, `Revision`) for the given scheme (`tls=false` for `http`, `tls=true` for `https`), origin `host` (case-insensitive), and `groupName` (case-sensitive per RFC 9875).
+- **`InvalidateGroup(ctx context.Context, tls bool, host, groupName string) error`**
+  Increments the group's `Revision` counter, immediately invalidating all cached responses tagged with that `Cache-Groups` value on the specified origin (`tls` + `host`). Returns `storage.ErrNotFound` if the group has not been initialized (or if `Groups.Disable` is `true`).
+
+### Go Usage Example
+
+```go
+var admin mak.AdminAPI
+
+cacheMiddleware, err := mak.New(
+	mak.WithConfig(cfg),
+	mak.WithAdminAPI(&admin),
+)
+if err != nil {
+	panic(err)
+}
+
+// Inspect or invalidate a specific cached resource
+targetReq, _ := http.NewRequest(http.MethodGet, "https://example.com/articles/42?a=1&b=2", nil)
+if md, found := admin.GetResource(ctx, targetReq); found {
+	fmt.Printf("Expires: %s, Groups: %v, NeedsRevalidation: %v\n",
+		md.Expires, md.CacheGroups, md.NeedsRevalidation)
+}
+
+if err := admin.InvalidateResource(ctx, targetReq); errors.Is(err, storage.ErrNotFound) {
+	// Resource was not in cache
+}
+
+// Inspect or invalidate an RFC 9875 cache group on https://example.com
+if gd, found := admin.GetGroupData(ctx, true, "example.com", "articles"); found {
+	fmt.Printf("Group %q at revision %d\n", gd.Name, gd.Revision)
+}
+
+if err := admin.InvalidateGroup(ctx, true, "example.com", "articles"); err != nil {
+	// Returns storage.ErrNotFound if the group does not exist
+}
+```
+
+---
+
 ## RFC 9211 `Cache-Status` Header
 
 Every response processed by `mak-cache` includes an RFC 9211 `Cache-Status` header providing full transparency into
@@ -387,7 +445,7 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 
 - [x] RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation`
   - Implemented instead of vendor-specific `Cache-Tag`, `Surrogate-Key`, etc.
-- [ ] Cache purge admin endpoints
+- [x] Cache purge admin endpoints
 - [x] Metrics
 - [x] Negative caching
 - [ ] Full-featured conditional request handling beyond `If-None-Match`
