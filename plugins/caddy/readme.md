@@ -13,6 +13,7 @@ A high-performance HTTP caching module for [Caddy v2](https://caddyserver.com/) 
   - Configurable dynamic TTL Splay to prevent thundering herds triggered by client synchronization.
   - Aggressive coalescing of requests, storage fetches, and revalidation calls to upstream origins.
 - Detailed Prometheus metrics for cache and storage performance measurement
+- Native Caddy Admin API endpoints for inspecting and invalidating cached resources and RFC 9875 cache groups
 
 Benchmarked against Souin, Varnish, and NGINX. Proven in production. Performance under load compares very favorably to Souin and the Souin-based `caddyserver/cache-handler` plugin, offering significantly reduced memory overhead and stable latencies in-line with industry standard enterprise caching proxies, with minimal configuration and all RFC features supported out-of-the-box.
 
@@ -400,6 +401,125 @@ api.example.com {
     }
 
     reverse_proxy http://api-cluster:9000
+}
+```
+
+---
+
+## Admin API
+
+The plugin automatically registers the `admin.api.mak_cache` module on Caddy's Admin API listener (default `http://localhost:2019`), exposing endpoints to inspect and invalidate individual cached resources and RFC 9875 cache groups:
+
+```text
+GET    /mak_cache/{key}/resources
+DELETE /mak_cache/{key}/resources
+GET    /mak_cache/{key}/groups
+DELETE /mak_cache/{key}/groups
+```
+
+### Path Parameters
+
+- `{key}`: The cache profile name:
+  - Use `default` for unnamed global `mak_cache { ... }` blocks or inline site/route `mak_cache { ... }` blocks without a profile name.
+  - Use `<profile_name>` (e.g., `api`, `assets`) when targeting a named global profile (`mak_cache api { ... }`).
+  - *Multi-handler fan-out*: When multiple handlers share the same `{key}`, `GET` queries handlers until a match is found. `DELETE` invalidates shared global storage once (avoiding double revision increments) and fans out across all isolated inline handlers that hold a matching resource or group.
+- `{type}`: Either `resources` or `groups`.
+
+Unsupported HTTP methods return `405 Method Not Allowed`. Unknown profile keys, uncached resources, or uninitialized groups return `404 Not Found`.
+
+---
+
+### Resource Endpoints (`/mak_cache/{key}/resources`)
+
+Constructs a synthetic request from query parameters to compute the cache key using the profile's `key` configuration (including query parameter sorting and `strip_query_params`).
+
+#### Query Parameters
+- `url` *(required)*: Full URL of the resource (e.g., `https://api.example.com/items/123?page=1`). Include any URL components (`scheme`, `host`, `port`, `path`, `query`) referenced by your `key.components` configuration (defaults to `host`, `path`, `query`).
+- `method` *(optional)*: HTTP method (e.g., `GET`), required when `method` is included in `key.components`.
+- `header` *(optional, repeatable)*: Request header in `Name:Value` format (no space after `:`, e.g., `header=Accept:application/json&header=X-Tenant:acme`), used when `header.<Name>` is included in `key.components`.
+
+#### Inspect a Resource (`GET`)
+
+```shell
+curl -sG "http://localhost:2019/mak_cache/default/resources" \
+  --data-urlencode "url=https://api.example.com/items/123" \
+  --data-urlencode "method=GET"
+```
+
+Response (`200 OK`):
+```json
+{
+  "cache_groups": ["items", "featured"],
+  "date": "2026-09-03T18:40:00Z",
+  "expires": "2026-09-03T18:50:00Z",
+  "evict": "2026-09-03T18:52:00Z",
+  "needs_revalidation": false
+}
+```
+
+#### Invalidate a Resource (`DELETE`)
+
+Marks the resource's metadata with `needs_revalidation: true`, forcing the next incoming request to revalidate against the upstream origin before serving:
+
+```shell
+curl -s -X DELETE -G "http://localhost:2019/mak_cache/default/resources" \
+  --data-urlencode "url=https://api.example.com/items/123" \
+  --data-urlencode "method=GET"
+```
+
+Response (`200 OK`):
+```json
+{
+  "success": true,
+  "summary": "Resource marked invalid"
+}
+```
+
+---
+
+### Cache Group Endpoints (`/mak_cache/{key}/groups`)
+
+Inspects or invalidates RFC 9875 `Cache-Groups` scoped by origin (`tls` + `host`) and group name. *(Requires `cache_groups` to remain enabled).*
+
+#### Query Parameters
+- `tls` *(required)*: Boolean indicating whether the origin traffic uses TLS (`true` for `https`, `false` for `http`).
+- `host` *(required)*: Request `Host` header value of the origin (case-insensitive; include `:port` if requests arrive with an explicit port).
+- `name` *(required)*: Exact `Cache-Groups` group name (case-sensitive per RFC 9875).
+
+#### Inspect a Cache Group (`GET`)
+
+```shell
+curl -sG "http://localhost:2019/mak_cache/api/groups" \
+  --data-urlencode "tls=true" \
+  --data-urlencode "host=api.example.com" \
+  --data-urlencode "name=products"
+```
+
+Response (`200 OK`):
+```json
+{
+  "name": "products",
+  "origin": "httpsapi.example.com",
+  "revision": 0
+}
+```
+
+#### Invalidate a Cache Group (`DELETE`)
+
+Increments the group's revision counter, immediately invalidating all cached entries belonging to that group for the specified origin:
+
+```shell
+curl -s -X DELETE -G "http://localhost:2019/mak_cache/api/groups" \
+  --data-urlencode "tls=true" \
+  --data-urlencode "host=api.example.com" \
+  --data-urlencode "name=products"
+```
+
+Response (`200 OK`):
+```json
+{
+  "success": true,
+  "summary": "Group revision incremented"
 }
 ```
 
