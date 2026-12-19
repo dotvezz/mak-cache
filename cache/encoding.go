@@ -14,8 +14,11 @@ var (
 	groupSignature    = [4]byte{'g', 'r', 'u', 'p'}
 )
 
+var ErrVersionMismatch = fmt.Errorf("version mismatch")
+
 const (
 	v1 uint8 = 1
+	v2 uint8 = 2
 )
 
 type Writer interface {
@@ -49,7 +52,7 @@ func checkVersion(r Reader, v byte) (err error) {
 		return err
 	}
 	if b != v {
-		return fmt.Errorf("unsupported version %d", b)
+		return ErrVersionMismatch
 	}
 	return nil
 }

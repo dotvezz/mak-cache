@@ -5,7 +5,6 @@ import (
 	"math"
 	"net/http"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,7 +121,6 @@ func TestHeapSizeAccuracy(t *testing.T) {
 						ETag:         dyn("\"W/api-v2-widget-101\""),
 						Vary:         dynSlice([]string{"accept-encoding", "accept-language", "x-api-version"}),
 						CacheControl: dynSlice([]string{"public", "max-age=300", "s-maxage=600"}),
-						Variants:     dynSlice([]string{"/api/v2/widget/101/details", "/api/v2/widget/101/metrics"}),
 						Date:         time.Now(),
 						Expires:      time.Now().Add(5 * time.Minute),
 						Evict:        time.Now().Add(10 * time.Minute),
@@ -158,17 +156,13 @@ func TestHeapSizeAccuracy(t *testing.T) {
 			},
 		},
 		{
-			name:      "Vary-Heavy Entry with Many Links",
+			name:      "Vary-Heavy Entry",
 			threshold: 0.15,
 			factory: func() *Entry {
 				vary := dynSlice([]string{
 					"accept", "accept-encoding", "accept-language", "authorization",
 					"cookie", "origin", "x-requested-with", "x-custom-tenant",
 				})
-				links := make([]string, 20)
-				for i := range links {
-					links[i] = "/linked/resource/path/item/" + strconv.Itoa(i)
-				}
 				e := &Entry{
 					Status: 200,
 					Body:   bytes.Repeat([]byte("html-data-chunk-payload-"), 40),
@@ -180,7 +174,6 @@ func TestHeapSizeAccuracy(t *testing.T) {
 						ETag:         dyn("\"heavy-vary-etag-v1\""),
 						Vary:         vary,
 						CacheControl: dynSlice([]string{"public", "max-age=60"}),
-						Variants:     links,
 						Date:         time.Now(),
 						Expires:      time.Now().Add(time.Minute),
 						Evict:        time.Now().Add(time.Minute),

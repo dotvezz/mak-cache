@@ -72,9 +72,6 @@ func assertMetadataFieldsEqual(t *testing.T, got, want *Metadata) {
 	if got.NeedsRevalidation != want.NeedsRevalidation {
 		t.Errorf("NeedsRevalidation mismatch: got %v, want %v", got.NeedsRevalidation, want.NeedsRevalidation)
 	}
-	if !slices.Equal(got.Variants, want.Variants) {
-		t.Errorf("Variants mismatch: got %v, want %v", got.Variants, want.Variants)
-	}
 	if !slices.Equal(got.CacheGroups, want.CacheGroups) {
 		t.Errorf("CacheGroups mismatch: got %v, want %v", got.CacheGroups, want.CacheGroups)
 	}
@@ -140,7 +137,6 @@ func TestEntry_MarshalUnmarshal(t *testing.T) {
 					CacheControl:      []string{"public", "max-age=120"},
 					Date:              time.Unix(1700000000, 0),
 					Expires:           time.Unix(1700000120, 0),
-					Variants:          []string{"e:v1", "e:v2"},
 					NeedsRevalidation: true,
 					CacheGroups:       []string{"group:articles", "group:featured"},
 				},
@@ -204,7 +200,6 @@ func TestEntry_MarshalUnmarshal(t *testing.T) {
 				CacheControl:      []string{"no-store"},
 				Date:              time.Unix(1600000000, 0),
 				Expires:           time.Unix(1600000060, 0),
-				Variants:          []string{"old-variant"},
 				NeedsRevalidation: true,
 				CacheGroups:       []string{"stale-group-1", "stale-group-2"},
 			},
@@ -245,14 +240,13 @@ func TestMetadata_MarshalUnmarshal(t *testing.T) {
 			},
 		},
 		{
-			name: "Full Metadata with Date, Variants, NeedsRevalidation, and CacheGroups",
+			name: "Full Metadata with Date, NeedsRevalidation, and CacheGroups",
 			metadata: Metadata{
 				ETag:              `"etag-full"`,
 				Vary:              []string{"Accept-Encoding", "Origin"},
 				CacheControl:      []string{"public", "max-age=600", "stale-if-error=60"},
 				Date:              time.Unix(1700000000, 0),
 				Expires:           time.Unix(1700000600, 0),
-				Variants:          []string{"variant-gzip", "variant-br"},
 				NeedsRevalidation: true,
 				CacheGroups:       []string{"tenant:42", "catalog:items", "featured"},
 			},
@@ -303,7 +297,6 @@ func TestMetadata_MarshalUnmarshal(t *testing.T) {
 			CacheControl:      []string{"max-age=60"},
 			Date:              time.Unix(1700000000, 0),
 			Expires:           time.Unix(1700000060, 0),
-			Variants:          []string{"v1", "v2"},
 			NeedsRevalidation: true,
 			CacheGroups:       []string{"old-group-1", "old-group-2"},
 		}
@@ -493,7 +486,6 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 			CacheControl:      []string{"public", "max-age=60"},
 			Date:              time.Unix(1700000000, 0),
 			Expires:           time.Unix(1700000060, 0),
-			Variants:          []string{"variant-alpha", "variant-beta"},
 			NeedsRevalidation: true,
 			CacheGroups:       []string{"group-alpha", "group-beta"},
 		}
@@ -548,7 +540,6 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 				CacheControl:      []string{"public", "max-age=300"},
 				Date:              time.Unix(1700000000, 0),
 				Expires:           time.Unix(1700000300, 0),
-				Variants:          []string{"variant-1"},
 				NeedsRevalidation: true,
 				CacheGroups:       []string{"group:users", "group:roles"},
 			}
@@ -670,7 +661,6 @@ func TestMarshalTo_ErrorPaths(t *testing.T) {
 			CacheControl:      []string{"max-age=60"},
 			Date:              time.Unix(1700000000, 0),
 			Expires:           time.Unix(1700000060, 0),
-			Variants:          []string{"v1"},
 			NeedsRevalidation: true,
 			CacheGroups:       []string{"group-1", "group-2"},
 		}
@@ -970,12 +960,12 @@ func FuzzEntry_HeaderVal(f *testing.F) {
 }
 
 func FuzzMetadata(f *testing.F) {
-	f.Add(`"etag-1"`, "Accept-Encoding", "max-age=60", "variant-1", "group:users", int64(1700000000000), int64(1700000060000), true)
-	f.Add("", "", "", "", "", int64(0), int64(0), false)
+	f.Add(`"etag-1"`, "Accept-Encoding", "max-age=60", "group:users", int64(1700000000000), int64(1700000060000), true)
+	f.Add("", "", "", "", int64(0), int64(0), false)
 
 	buf := bytes.NewBuffer(make([]byte, 0, 512))
-	f.Fuzz(func(t *testing.T, etag, vary, cc, variant, cacheGroup string, dateMs, expiresMs int64, needsReval bool) {
-		if len(etag) > math.MaxUint16 || len(vary) > math.MaxUint16 || len(cc) > math.MaxUint16 || len(variant) > math.MaxUint16 || len(cacheGroup) > math.MaxUint16 {
+	f.Fuzz(func(t *testing.T, etag, vary, cc, cacheGroup string, dateMs, expiresMs int64, needsReval bool) {
+		if len(etag) > math.MaxUint16 || len(vary) > math.MaxUint16 || len(cc) > math.MaxUint16 || len(cacheGroup) > math.MaxUint16 {
 			return
 		}
 		buf.Reset()
@@ -986,7 +976,6 @@ func FuzzMetadata(f *testing.F) {
 			CacheControl:      []string{cc},
 			Date:              time.UnixMilli(dateMs),
 			Expires:           time.UnixMilli(expiresMs),
-			Variants:          []string{variant},
 			NeedsRevalidation: needsReval,
 			CacheGroups:       []string{cacheGroup},
 		}

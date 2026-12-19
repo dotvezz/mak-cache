@@ -35,7 +35,6 @@ func TestMetadata_HeapSize(t *testing.T) {
 			ETag:         dyn(`"etag-1"`),
 			Vary:         dynSlice([]string{"accept-encoding"}),
 			CacheControl: dynSlice([]string{"public", "max-age=60"}),
-			Variants:     dynSlice([]string{"/v1/resource"}),
 			CacheGroups:  dynSlice([]string{"users", "catalog"}),
 		}
 		if got := populated.HeapSize(); got <= metaBaseHeapSize {
@@ -54,7 +53,6 @@ func TestMetadata_HeapSize(t *testing.T) {
 			{"ETag", func(m *Metadata) { m.ETag = dyn(`"etag-value"`) }},
 			{"Vary", func(m *Metadata) { m.Vary = dynSlice([]string{"Accept-Encoding"}) }},
 			{"CacheControl", func(m *Metadata) { m.CacheControl = dynSlice([]string{"max-age=300"}) }},
-			{"Variants", func(m *Metadata) { m.Variants = dynSlice([]string{"variant-key-1"}) }},
 			{"CacheGroups", func(m *Metadata) { m.CacheGroups = dynSlice([]string{"group:users", "group:posts"}) }},
 		}
 
@@ -74,7 +72,6 @@ func TestMetadata_HeapSize(t *testing.T) {
 		m.ETag = ""
 		m.Vary = nil
 		m.CacheControl = nil
-		m.Variants = nil
 		m.CacheGroups = nil
 		m.RefreshHeapSize()
 		if got := m.HeapSize(); got != metaBaseHeapSize {
@@ -84,17 +81,13 @@ func TestMetadata_HeapSize(t *testing.T) {
 
 	t.Run("accounts for string slice spare capacity", func(t *testing.T) {
 		tight := &Metadata{
-			Variants:    make([]string, 1, 1),
 			CacheGroups: make([]string, 1, 1),
 		}
-		tight.Variants[0] = "k1"
 		tight.CacheGroups[0] = "g1"
 
 		spare := &Metadata{
-			Variants:    make([]string, 1, 16),
 			CacheGroups: make([]string, 1, 16),
 		}
-		spare.Variants[0] = "k1"
 		spare.CacheGroups[0] = "g1"
 
 		if spare.HeapSize() <= tight.HeapSize() {
@@ -140,13 +133,9 @@ func TestMetadata_HeapSizeAccuracy(t *testing.T) {
 			},
 		},
 		{
-			name:      "Variant and Group-Heavy Metadata",
+			name:      "Group-Heavy Metadata",
 			threshold: 0.15,
 			factory: func() *Metadata {
-				variants := make([]string, 20)
-				for i := range variants {
-					variants[i] = "/api/v2/items/variant/" + strconv.Itoa(i)
-				}
 				groups := make([]string, 12)
 				for i := range groups {
 					groups[i] = "tenant:42:group:segment:" + strconv.Itoa(i)
@@ -155,7 +144,6 @@ func TestMetadata_HeapSizeAccuracy(t *testing.T) {
 					ETag:              dyn(`"heavy-meta-etag-v1"`),
 					Vary:              dynSlice([]string{"accept", "accept-encoding", "accept-language", "origin"}),
 					CacheControl:      dynSlice([]string{"public", "max-age=60", "stale-while-revalidate=30"}),
-					Variants:          variants,
 					CacheGroups:       groups,
 					NeedsRevalidation: true,
 					Date:              time.Now(),

@@ -20,7 +20,6 @@ type Metadata struct {
 	Date              time.Time
 	Expires           time.Time
 	Evict             time.Time
-	Variants          []string
 	NeedsRevalidation bool
 	CacheGroups       []string
 
@@ -37,7 +36,6 @@ func (m *Metadata) RefreshHeapSize() {
 	total += sizeClass(len(m.ETag))
 	total += stringsHeapSize(m.Vary)
 	total += stringsHeapSize(m.CacheControl)
-	total += stringsHeapSize(m.Variants)
 	total += stringsHeapSize(m.CacheGroups)
 
 	m.heapSize.Store(int64(total))
@@ -72,7 +70,7 @@ func (m *Metadata) MarshalTo(buf Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	err = buf.WriteByte(v1)
+	err = buf.WriteByte(v2)
 	if err != nil {
 		return err
 	}
@@ -102,10 +100,6 @@ func (m *Metadata) MarshalTo(buf Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	err = encodeStringSlice(buf, m.Variants)
-	if err != nil {
-		return err
-	}
 	err = encodeStringSlice(buf, m.CacheGroups)
 	if err != nil {
 		return err
@@ -119,7 +113,7 @@ func (m *Metadata) Unmarshal(r Reader) (err error) {
 		return err
 	}
 
-	if err = checkVersion(r, v1); err != nil {
+	if err = checkVersion(r, v2); err != nil {
 		return err
 	}
 
@@ -144,10 +138,6 @@ func (m *Metadata) Unmarshal(r Reader) (err error) {
 		return err
 	}
 	m.NeedsRevalidation, err = decodeBool(r)
-	if err != nil {
-		return err
-	}
-	m.Variants, err = decodeStringSlice(r)
 	if err != nil {
 		return err
 	}

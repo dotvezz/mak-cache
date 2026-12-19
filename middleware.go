@@ -369,7 +369,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 		return
 	}
 
-	if entry.NeedsRevalidation {
+	if meta.NeedsRevalidation {
 		err = m.revalidate(w, r, meta, entry, cacheStatus, requestTime, next)
 		if err != nil {
 			m.Error("ServeHTTP", slog.String("error", err.Error()))
