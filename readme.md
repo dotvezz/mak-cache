@@ -58,7 +58,7 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
       header indicating cache hit/miss status, forward reasons, TTL, key, and collapsing.
     - **[RFC 9875](https://www.rfc-editor.org/rfc/rfc9875.html)** (Cache-Groups): Supports `Cache-Groups` and
       `Cache-Group-Invalidation` response headers.
-    - **Automatic Invalidation (RFC 9211 §4.4)**: Automatically marks entries and their `Vary`-linked variants for
+    - **Automatic Invalidation (RFC 9211 §4.4)**: Automatically marks entries and their `Vary`-linked variants fore
       revalidation upon successful unsafe HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`).
 - **Configurable Behavior if Strict Compliance is Undesirable**:
     - Client `Cache-Control` can be ignored to prevent abuse from untrusted clients.

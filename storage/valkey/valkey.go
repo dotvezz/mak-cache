@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/config"
 	"github.com/dotvezz/mak-cache/storage"
 
@@ -71,6 +72,11 @@ func (p *Provider[C, T]) Get(ctx context.Context, key string) (_ T, err error) {
 
 	err = v.Unmarshal(bytes.NewReader(bs))
 	if err != nil {
+		if errors.Is(err, cache.ErrVersionMismatch) {
+			// If it's a version mismatch, we treat it as a miss so the older persisted
+			// entry/metadata can be replaced with the new format
+			err = storage.ErrNotFound
+		}
 		err = fmt.Errorf("failed to unmarshal key %q: %w", key, err)
 		return v, err
 	}

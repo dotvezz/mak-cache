@@ -5,7 +5,6 @@ import (
 
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
-	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/headers"
 )
 
@@ -17,15 +16,6 @@ func (m *Middleware) handleAndInvalidate(w http.ResponseWriter, r *http.Request,
 	next.ServeHTTP(rec, r)
 
 	if rec.Status() >= 200 && rec.Status() < 400 {
-		var e *cache.Entry
-		var found bool
-
-		e, found, _ = m.getEntry(r.Context(), cacheStatus.Key)
-		if found && e != nil {
-			e.NeedsRevalidation = true
-			_ = m.updateEntry(r.Context(), cacheStatus.Key, e)
-		}
-
 		if m.Groups.Enabled() {
 			ss := getGroupsToInvalidate(rec.Header())
 			for _, s := range ss {
@@ -33,15 +23,9 @@ func (m *Middleware) handleAndInvalidate(w http.ResponseWriter, r *http.Request,
 			}
 		}
 
-		var md *cache.Metadata
-		if md, found, _ = m.getMetadata(r.Context(), cacheStatus.Key); found && md != nil {
-			for i := range md.Variants {
-				e, found, _ = m.getEntry(r.Context(), md.Variants[i])
-				if found && e != nil {
-					e.NeedsRevalidation = true
-					_ = m.updateEntry(r.Context(), md.Variants[i], e)
-				}
-			}
+		if md, found, _ := m.getMetadata(r.Context(), cacheStatus.Key); found && md != nil {
+			md.NeedsRevalidation = true
+			_ = m.updateMetadata(r.Context(), cacheStatus.Key, md)
 		}
 	}
 }
