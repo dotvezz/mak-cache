@@ -58,6 +58,9 @@ func (m *Middleware) processResponse(reqH, respH http.Header, md *cache.Metadata
 				md.Expires = now().Add(*respCC.MaxAge)
 			}
 
+			// Set Eviction timeline
+			md.Evict = md.Expires.Add(m.Config.Timing.MaxStale)
+
 			return respCC.Cacheable(true)
 		}
 

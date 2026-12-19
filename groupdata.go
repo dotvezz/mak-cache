@@ -3,6 +3,7 @@ package mak
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/dotvezz/mak-cache/cache"
 
@@ -40,7 +41,7 @@ func (m *Middleware) getEntryGroupData(r *http.Request, e *cache.Entry) (gds []*
 func (m *Middleware) getGroupDataFromStrings(r *http.Request, groups []string) (gds []*cache.GroupData) {
 	gds = slices.Grow(gds, len(groups))
 	for _, s := range groups {
-		gd, _ := m.getGroupData(r.Context(), getOriginString(r), s)
+		gd, _ := m.getOrInitializeGroupData(r.Context(), getOriginString(r), s)
 		gds = append(gds, gd)
 	}
 
@@ -58,5 +59,5 @@ func getOriginString(r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return scheme + r.Host
+	return scheme + strings.ToLower(r.Host)
 }

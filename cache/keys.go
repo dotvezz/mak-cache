@@ -51,7 +51,7 @@ func (k *Keygen) String() string {
 		return k.memoized
 	}
 
-	if k.req == nil || k.cfg == nil {
+	if k.req == nil || k.cfg == nil || k.req.URL == nil {
 		return ""
 	}
 
@@ -68,11 +68,11 @@ func (k *Keygen) String() string {
 			host, _, _ := strings.Cut(k.req.URL.Host, ":")
 			sb.WriteString(strings.ToLower(host))
 		case "port":
-			sb.WriteString(strings.ToLower(afterDelim(k.req.URL.Host, ':')))
-		case "method":
-			sb.WriteString(k.req.Method)
+			sb.WriteString(afterDelim(k.req.URL.Host, ':'))
 		case "path":
 			sb.WriteString(k.req.URL.Path)
+		case "method":
+			sb.WriteString(k.req.Method)
 		case "query":
 			sb.WriteString(buildQueryString(k.req, k.cfg.Key))
 		default:

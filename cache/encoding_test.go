@@ -69,6 +69,9 @@ func assertMetadataFieldsEqual(t *testing.T, got, want *Metadata) {
 	if !got.Date.Equal(want.Date) {
 		t.Errorf("Date mismatch: got %v, want %v", got.Date, want.Date)
 	}
+	if !got.Evict.Equal(want.Evict) {
+		t.Errorf("Evict mismatch: got %v, want %v", got.Evict, want.Evict)
+	}
 	if got.NeedsRevalidation != want.NeedsRevalidation {
 		t.Errorf("NeedsRevalidation mismatch: got %v, want %v", got.NeedsRevalidation, want.NeedsRevalidation)
 	}
@@ -137,6 +140,7 @@ func TestEntry_MarshalUnmarshal(t *testing.T) {
 					CacheControl:      []string{"public", "max-age=120"},
 					Date:              time.Unix(1700000000, 0),
 					Expires:           time.Unix(1700000120, 0),
+					Evict:             time.Unix(1700000180, 0),
 					NeedsRevalidation: true,
 					CacheGroups:       []string{"group:articles", "group:featured"},
 				},
@@ -200,6 +204,7 @@ func TestEntry_MarshalUnmarshal(t *testing.T) {
 				CacheControl:      []string{"no-store"},
 				Date:              time.Unix(1600000000, 0),
 				Expires:           time.Unix(1600000060, 0),
+				Evict:             time.Unix(1600000120, 0),
 				NeedsRevalidation: true,
 				CacheGroups:       []string{"stale-group-1", "stale-group-2"},
 			},
@@ -247,6 +252,7 @@ func TestMetadata_MarshalUnmarshal(t *testing.T) {
 				CacheControl:      []string{"public", "max-age=600", "stale-if-error=60"},
 				Date:              time.Unix(1700000000, 0),
 				Expires:           time.Unix(1700000600, 0),
+				Evict:             time.Unix(1700000660, 0),
 				NeedsRevalidation: true,
 				CacheGroups:       []string{"tenant:42", "catalog:items", "featured"},
 			},
@@ -297,6 +303,7 @@ func TestMetadata_MarshalUnmarshal(t *testing.T) {
 			CacheControl:      []string{"max-age=60"},
 			Date:              time.Unix(1700000000, 0),
 			Expires:           time.Unix(1700000060, 0),
+			Evict:             time.Unix(1700000120, 0),
 			NeedsRevalidation: true,
 			CacheGroups:       []string{"old-group-1", "old-group-2"},
 		}
@@ -401,13 +408,15 @@ func TestUnmarshal_ErrorPaths(t *testing.T) {
 	})
 
 	t.Run("Metadata invalid version", func(t *testing.T) {
-		buf := bytes.NewBuffer(nil)
-		buf.Write(metadataSignature[:])
-		buf.WriteByte(99) // unsupported version 99
-		var m Metadata
-		err := m.Unmarshal(buf)
-		if err == nil {
-			t.Error("expected error for invalid version, got nil")
+		for _, badVer := range []byte{v1, v2, 99} {
+			buf := bytes.NewBuffer(nil)
+			buf.Write(metadataSignature[:])
+			buf.WriteByte(badVer)
+			var m Metadata
+			err := m.Unmarshal(buf)
+			if !errors.Is(err, ErrVersionMismatch) {
+				t.Errorf("version %d: got err %v, want %v", badVer, err, ErrVersionMismatch)
+			}
 		}
 	})
 
@@ -960,11 +969,11 @@ func FuzzEntry_HeaderVal(f *testing.F) {
 }
 
 func FuzzMetadata(f *testing.F) {
-	f.Add(`"etag-1"`, "Accept-Encoding", "max-age=60", "group:users", int64(1700000000000), int64(1700000060000), true)
-	f.Add("", "", "", "", int64(0), int64(0), false)
+	f.Add(`"etag-1"`, "Accept-Encoding", "max-age=60", "group:users", int64(1700000000000), int64(1700000060000), int64(1700000090000), true)
+	f.Add("", "", "", "", int64(0), int64(0), int64(0), false)
 
 	buf := bytes.NewBuffer(make([]byte, 0, 512))
-	f.Fuzz(func(t *testing.T, etag, vary, cc, cacheGroup string, dateMs, expiresMs int64, needsReval bool) {
+	f.Fuzz(func(t *testing.T, etag, vary, cc, cacheGroup string, dateMs, expiresMs, evictMs int64, needsReval bool) {
 		if len(etag) > math.MaxUint16 || len(vary) > math.MaxUint16 || len(cc) > math.MaxUint16 || len(cacheGroup) > math.MaxUint16 {
 			return
 		}
@@ -976,6 +985,7 @@ func FuzzMetadata(f *testing.F) {
 			CacheControl:      []string{cc},
 			Date:              time.UnixMilli(dateMs),
 			Expires:           time.UnixMilli(expiresMs),
+			Evict:             time.UnixMilli(evictMs),
 			NeedsRevalidation: needsReval,
 			CacheGroups:       []string{cacheGroup},
 		}
