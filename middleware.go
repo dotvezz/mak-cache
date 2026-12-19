@@ -2,7 +2,6 @@ package mak
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -27,9 +26,8 @@ import (
 )
 
 var (
-	defaultKey     = " default " // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
-	errNotBuffered = errors.New("not buffered")
-	now            = time.Now
+	defaultKey = " default " // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
+	now        = time.Now
 )
 
 type Middleware struct {
@@ -52,6 +50,8 @@ type options struct {
 	logger    *slog.Logger
 	config    config.Config
 	configKey string
+
+	adminAPI *AdminAPI
 
 	prometheusRegisterer prometheus.Registerer
 }
@@ -199,6 +199,15 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 				return nil, fmt.Errorf("failed to provision metrics: %w", err)
 			}
 		}
+	}
+
+	if o.adminAPI != nil {
+		o.adminAPI.getMetadata = h.getMetadata
+		o.adminAPI.updateMetadata = h.updateMetadata
+		o.adminAPI.getGroupData = h.getGroupData
+		o.adminAPI.invalidateGroup = h.invalidateGroup
+		o.adminAPI.groupsEnabled = h.Config.Groups.Enabled()
+		o.adminAPI.cfg = &h.Config
 	}
 
 	return func(next http.Handler) http.Handler {

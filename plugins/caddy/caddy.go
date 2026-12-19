@@ -1,6 +1,7 @@
 package caddy
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 
 var (
 	_ caddy.Provisioner           = (*Handler)(nil)
+	_ caddy.CleanerUpper          = (*Handler)(nil)
 	_ caddyhttp.MiddlewareHandler = (*Handler)(nil)
 	_ caddyfile.Unmarshaler       = (*Handler)(nil)
 	//_ caddy.Validator             = (*Handler)(nil)
@@ -38,13 +40,15 @@ type caddyfileHelper interface {
 }
 
 const (
-	defaultKey = " default " // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
-	moduleName = "mak_cache"
-	moduleID   = "http.handlers.mak_cache"
+	defaultKey    = "default"
+	moduleName    = "mak_cache"
+	moduleID      = "http.handlers.mak_cache"
+	adminModuleID = "admin.api.mak_cache"
 )
 
 func init() {
 	caddy.RegisterModule(Handler{})
+	caddy.RegisterModule(AdminRouter{})
 
 	httpcaddyfile.RegisterHandlerDirective(moduleName, parseCaddyfile)
 	httpcaddyfile.RegisterGlobalOption(moduleName, registerGlobalOption)
@@ -57,6 +61,7 @@ type Handler struct {
 	ConfigKey string
 
 	middleware func(http.Handler) http.Handler
+	adminAPI   mak.AdminAPI
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) (err error) {
@@ -75,12 +80,28 @@ func (h Handler) CaddyModule() caddy.ModuleInfo {
 }
 
 func (h *Handler) Provision(ctx caddy.Context) (err error) {
+	if h.ConfigKey == "" {
+		h.ConfigKey = defaultKey
+	}
 	h.middleware, err = mak.New(
 		mak.WithConfig(h.Config),
 		mak.WithConfigKey(h.ConfigKey),
 		mak.WithPrometheusRegistrer(ctx.GetMetricsRegistry()),
+		mak.WithAdminAPI(&h.adminAPI),
 	)
-	return
+	if err != nil {
+		return err
+	}
+	registerAdminHandler(h.ConfigKey, h)
+	context.AfterFunc(ctx, func() {
+		unregisterAdminHandler(h.ConfigKey, h)
+	})
+	return nil
+}
+
+func (h *Handler) Cleanup() error {
+	unregisterAdminHandler(h.ConfigKey, h)
+	return nil
 }
 
 func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {

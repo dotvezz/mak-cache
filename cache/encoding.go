@@ -19,6 +19,7 @@ var ErrVersionMismatch = fmt.Errorf("version mismatch")
 const (
 	v1 uint8 = 1
 	v2 uint8 = 2
+	v3 uint8 = 3
 )
 
 type Writer interface {

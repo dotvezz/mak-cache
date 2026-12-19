@@ -70,7 +70,7 @@ func (m *Metadata) MarshalTo(buf Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	err = buf.WriteByte(v2)
+	err = buf.WriteByte(v3)
 	if err != nil {
 		return err
 	}
@@ -96,6 +96,10 @@ func (m *Metadata) MarshalTo(buf Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	err = binary.Write(buf, binary.BigEndian, m.Evict.UnixMilli())
+	if err != nil {
+		return err
+	}
 	err = encodeBool(buf, m.NeedsRevalidation)
 	if err != nil {
 		return err
@@ -113,7 +117,7 @@ func (m *Metadata) Unmarshal(r Reader) (err error) {
 		return err
 	}
 
-	if err = checkVersion(r, v2); err != nil {
+	if err = checkVersion(r, v3); err != nil {
 		return err
 	}
 
@@ -134,6 +138,10 @@ func (m *Metadata) Unmarshal(r Reader) (err error) {
 		return err
 	}
 	m.Date, err = decodeTime(r)
+	if err != nil {
+		return err
+	}
+	m.Evict, err = decodeTime(r)
 	if err != nil {
 		return err
 	}

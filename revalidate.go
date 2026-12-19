@@ -113,7 +113,9 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 			res.stored = err == nil
 		}
 
-		err = m.setMetadata(r.Context(), key, meta)
+		meta.NeedsRevalidation = false
+
+		err = m.setMetadata(r.Context(), cache.NewKeygen(rClone, &m.Config).String(), meta)
 		if err != nil {
 			m.Logger.Error("failed to update metadata", slog.String("key", key), slog.String("error", err.Error()))
 		}

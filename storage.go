@@ -149,16 +149,27 @@ func (m *Middleware) updateEntry(ctx context.Context, key string, entry *cache.E
 }
 
 func (m *Middleware) invalidateGroup(ctx context.Context, origin, name string) error {
-	gd, _ := m.getGroupData(ctx, origin, name)
+	gd, _ := m.getOrInitializeGroupData(ctx, origin, name)
 
 	gd.Revision++
 	return m.groupDataStorage.Set(ctx, origin+name, gd)
 }
 
-func (m *Middleware) getGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData, collapsed bool) {
+func (m *Middleware) getGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData, found bool) {
+	var err error
+	gd, err = m.groupDataStorage.Get(ctx, origin+name)
+
+	if err != nil {
+		return nil, false
+	}
+
+	return gd, true
+}
+
+func (m *Middleware) getOrInitializeGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData, collapsed bool) {
 	key := origin + name
 	ch := m.groupSingleFlightGroup.DoChan(key, func() (any, error) {
-		return m.getGroupDataCallback(context.WithoutCancel(ctx), origin, name), nil
+		return m.getOrInitializeGroupDataCallback(context.WithoutCancel(ctx), origin, name), nil
 	})
 
 	select {
@@ -170,7 +181,7 @@ func (m *Middleware) getGroupData(ctx context.Context, origin, name string) (gd 
 	return gd, collapsed
 }
 
-func (m *Middleware) getGroupDataCallback(ctx context.Context, origin, name string) *cache.GroupData {
+func (m *Middleware) getOrInitializeGroupDataCallback(ctx context.Context, origin, name string) *cache.GroupData {
 	key := origin + name
 	g, err := m.groupDataStorage.Get(ctx, key)
 
