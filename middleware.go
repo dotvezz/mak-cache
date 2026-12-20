@@ -249,7 +249,12 @@ func (m *Middleware) canBackgroundRefresh(respCC headers.CacheControl, entry *ca
 
 func bypass(w http.ResponseWriter, r *http.Request, next http.Handler, cacheStatus *headers.CacheStatus) {
 	cacheStatus.FwdBypass = true
-	w.Header().Add("Cache-Status", cacheStatus.String())
+	h := w.Header()
+	if _, ok := h["Cache-Status"]; ok {
+		h["Cache-Status"] = []string{cacheStatus.String()}
+	} else {
+		h["Cache-Status"] = append(h["Cache-Status"], cacheStatus.String())
+	}
 	next.ServeHTTP(w, r)
 	return
 }
@@ -437,7 +442,11 @@ func (m *Middleware) notModified(w http.ResponseWriter, cacheStatus *headers.Cac
 func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) {
 	hs := w.Header()
 	for i := range e.Headers {
-		hs.Add(e.Headers[i][0], e.Headers[i][1])
+		if _, ok := hs[e.Headers[i][0]]; !ok {
+			hs[e.Headers[i][0]] = []string{e.Headers[i][1]}
+		} else {
+			hs[e.Headers[i][0]] = append(hs[e.Headers[i][0]], e.Headers[i][1])
+		}
 	}
 
 	cacheStatus.TTL = e.Expires.Sub(now())
@@ -445,16 +454,32 @@ func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.Ca
 		cacheStatus.TTL = e.Expires.Sub(now()) + time.Duration(rand.IntN(int(m.Timing.TTLSplay)))
 	}
 
-	hs.Add("Cache-Status", cacheStatus.String())
+	if _, ok := hs["Cache-Status"]; !ok {
+		hs["Cache-Status"] = []string{cacheStatus.String()}
+	} else {
+		hs["Cache-Status"] = append(hs["Cache-Status"], cacheStatus.String())
+	}
 
 	expires := headers.Expires(requestTime.Add(cacheStatus.TTL))
-	hs.Set("Expires", expires.String())
+	if _, ok := hs["Expires"]; !ok {
+		hs["Expires"] = []string{expires.String()}
+	} else {
+		hs["Expires"] = append(hs["Expires"], expires.String())
+	}
 
 	age := headers.Age(requestTime.Sub(e.Date))
-	hs.Set("Age", age.String())
+	if _, ok := hs["Age"]; !ok {
+		hs["Age"] = []string{age.String()}
+	} else {
+		hs["Age"] = append(hs["Age"], age.String())
+	}
 
 	if e.ETag != "" {
-		hs.Set("ETag", e.ETag)
+		if _, ok := hs["ETag"]; !ok {
+			hs["ETag"] = []string{e.ETag}
+		} else {
+			hs["ETag"] = append(hs["ETag"], e.ETag)
+		}
 	}
 }
 
