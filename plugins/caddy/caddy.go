@@ -260,6 +260,16 @@ func parseFromCustomHelper(h caddyfileHelper, c *config.Config) (err error) {
 					if err != nil {
 						return err
 					}
+				case "no_hash":
+					c.Key.NoHash, err = parseBoolArg(h)
+					if err != nil {
+						return err
+					}
+				case "fnv_hash":
+					c.Key.FNVHash, err = parseBoolArg(h)
+					if err != nil {
+						return err
+					}
 				default:
 					return h.Errf("unknown key configuration subkey %q", subKey)
 				}

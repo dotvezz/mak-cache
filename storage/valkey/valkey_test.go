@@ -13,6 +13,7 @@ import (
 	"github.com/dotvezz/mak-cache/config"
 	"github.com/dotvezz/mak-cache/storage"
 	vkey "github.com/valkey-io/valkey-go"
+	"golang.org/x/sync/singleflight"
 )
 
 func newBuilder() vkey.Builder {
@@ -110,7 +111,7 @@ func TestProvider_Get(t *testing.T) {
 			},
 		}
 
-		p := &Provider[cache.Entry, *cache.Entry]{client: mock}
+		p := &Provider[cache.Entry, *cache.Entry]{client: mock, singleflightGroup: new(singleflight.Group)}
 		val, err := p.Get(context.Background(), "k1")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -127,7 +128,7 @@ func TestProvider_Get(t *testing.T) {
 			},
 		}
 
-		p := &Provider[cache.Entry, *cache.Entry]{client: mock}
+		p := &Provider[cache.Entry, *cache.Entry]{client: mock, singleflightGroup: new(singleflight.Group)}
 		_, err := p.Get(context.Background(), "k1")
 		if !errors.Is(err, storage.ErrNotFound) {
 			t.Errorf("got error %v, want %v", err, storage.ErrNotFound)
@@ -142,7 +143,7 @@ func TestProvider_Get(t *testing.T) {
 			},
 		}
 
-		p := &Provider[cache.Entry, *cache.Entry]{client: mock}
+		p := &Provider[cache.Entry, *cache.Entry]{client: mock, singleflightGroup: new(singleflight.Group)}
 		_, err := p.Get(context.Background(), "k1")
 		if err == nil || !errors.Is(err, clientErr) {
 			t.Errorf("expected error containing client error, got %v", err)
@@ -157,7 +158,7 @@ func TestProvider_Get(t *testing.T) {
 			},
 		}
 
-		p := &Provider[cache.Entry, *cache.Entry]{client: mock}
+		p := &Provider[cache.Entry, *cache.Entry]{client: mock, singleflightGroup: new(singleflight.Group)}
 		_, err := p.Get(context.Background(), "k1")
 		if err == nil {
 			t.Fatal("expected unmarshal error, got nil")

@@ -1,7 +1,4 @@
 {
-	debug
-	metrics
-
 	admin localhost:2019 {
 		origins localhost:2019 127.0.0.1:2019 [::1]:2019 ""
 	}
@@ -9,6 +6,10 @@
 	mak_cache {
 		timing {
 			ttl 100s
+		}
+
+		key {
+			no_hash
 		}
 
 		metadata in_memory 128MB

@@ -10,27 +10,7 @@ import (
 	"github.com/dotvezz/mak-cache/storage"
 )
 
-type metadataResult struct {
-	metadata *cache.Metadata
-	found    bool
-}
-
-func (m *Middleware) getMetadata(ctx context.Context, key string) (meta *cache.Metadata, found, collapsed bool) {
-	ch := m.metadataSingleFlightGroup.DoChan(key, func() (any, error) {
-		return m.getMetadataCallback(context.WithoutCancel(ctx), key), nil
-	})
-
-	select {
-	case res := <-ch:
-		mResult := res.Val.(metadataResult)
-		meta, found = mResult.metadata, mResult.found
-		collapsed = res.Shared
-	}
-
-	return meta, found, collapsed
-}
-
-func (m *Middleware) getMetadataCallback(ctx context.Context, key string) (r metadataResult) {
+func (m *Middleware) getMetadata(ctx context.Context, key string) (meta *cache.Metadata, found bool) {
 	// Prefixing the key with "m" to avoid possible collisions with entry keys, since it's possible to configure a
 	// shared storage backend
 	key = "m" + key
@@ -40,13 +20,13 @@ func (m *Middleware) getMetadataCallback(ctx context.Context, key string) (r met
 		var e *cache.Entry
 		e, err = m.entryStorage.Get(ctx, key)
 		if err == nil {
-			r.metadata = &e.Metadata
+			meta = &e.Metadata
 		}
 	} else {
-		r.metadata, err = m.metadataStorage.Get(ctx, key)
+		meta, err = m.metadataStorage.Get(ctx, key)
 	}
 
-	r.found = err == nil
+	found = err == nil
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		m.Error("getMetadata",
 			slog.String("key", key),
@@ -54,7 +34,7 @@ func (m *Middleware) getMetadataCallback(ctx context.Context, key string) (r met
 		)
 	}
 
-	return r
+	return meta, found
 }
 
 func (m *Middleware) setMetadata(ctx context.Context, key string, meta *cache.Metadata) error {
@@ -97,33 +77,13 @@ func (m *Middleware) updateMetadata(ctx context.Context, key string, md *cache.M
 	return m.metadataStorage.Update(ctx, key, md)
 }
 
-func (m *Middleware) getEntry(ctx context.Context, key string) (entry *cache.Entry, found bool, collapsed bool) {
-	ch := m.entrySingleFlightGroup.DoChan(key, func() (any, error) {
-		return m.getEntryCallback(context.WithoutCancel(ctx), key), nil
-	})
-
-	select {
-	case res := <-ch:
-		mResult := res.Val.(entryResult)
-		entry, found = mResult.entry, mResult.found
-		collapsed = res.Shared
-	}
-
-	return entry, found, collapsed
-}
-
-type entryResult struct {
-	entry *cache.Entry
-	found bool
-}
-
-func (m *Middleware) getEntryCallback(ctx context.Context, key string) (er entryResult) {
+func (m *Middleware) getEntry(ctx context.Context, key string) (entry *cache.Entry, found bool) {
 	// Prefixing the key with "e" to avoid possible collisions with metadata keys, since it's possible to configure a
 	// shared storage backend
 	key = "e" + key
 	var err error
-	er.entry, err = m.entryStorage.Get(ctx, key)
-	er.found = err == nil
+	entry, err = m.entryStorage.Get(ctx, key)
+	found = err == nil
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		m.Error("getEntry",
 			slog.String("key", key),
@@ -131,7 +91,7 @@ func (m *Middleware) getEntryCallback(ctx context.Context, key string) (er entry
 		)
 	}
 
-	return er
+	return entry, found
 }
 
 func (m *Middleware) setEntry(ctx context.Context, key string, entry *cache.Entry) error {
@@ -149,7 +109,7 @@ func (m *Middleware) updateEntry(ctx context.Context, key string, entry *cache.E
 }
 
 func (m *Middleware) invalidateGroup(ctx context.Context, origin, name string) error {
-	gd, _ := m.getOrInitializeGroupData(ctx, origin, name)
+	gd := m.getOrInitializeGroupData(ctx, origin, name)
 
 	gd.Revision++
 	return m.groupDataStorage.Set(ctx, origin+name, gd)
@@ -166,22 +126,7 @@ func (m *Middleware) getGroupData(ctx context.Context, origin, name string) (gd 
 	return gd, true
 }
 
-func (m *Middleware) getOrInitializeGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData, collapsed bool) {
-	key := origin + name
-	ch := m.groupSingleFlightGroup.DoChan(key, func() (any, error) {
-		return m.getOrInitializeGroupDataCallback(context.WithoutCancel(ctx), origin, name), nil
-	})
-
-	select {
-	case res := <-ch:
-		gd = res.Val.(*cache.GroupData)
-		collapsed = res.Shared
-	}
-
-	return gd, collapsed
-}
-
-func (m *Middleware) getOrInitializeGroupDataCallback(ctx context.Context, origin, name string) *cache.GroupData {
+func (m *Middleware) getOrInitializeGroupData(ctx context.Context, origin, name string) (gd *cache.GroupData) {
 	key := origin + name
 	g, err := m.groupDataStorage.Get(ctx, key)
 

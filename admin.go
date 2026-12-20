@@ -17,7 +17,7 @@ func WithAdminAPI(api *AdminAPI) func(o *options) {
 }
 
 type AdminAPI struct {
-	getMetadata     func(ctx context.Context, key string) (md *cache.Metadata, found, _ bool)
+	getMetadata     func(ctx context.Context, key string) (md *cache.Metadata, found bool)
 	updateMetadata  func(ctx context.Context, key string, md *cache.Metadata) error
 	getGroupData    func(ctx context.Context, origin, name string) (md *cache.GroupData, found bool)
 	invalidateGroup func(ctx context.Context, origin, name string) error
@@ -28,13 +28,13 @@ type AdminAPI struct {
 
 func (a *AdminAPI) GetResource(ctx context.Context, r *http.Request) (md *cache.Metadata, found bool) {
 	key := cache.NewKeygen(r, a.cfg).String()
-	md, found, _ = a.getMetadata(ctx, key)
+	md, found = a.getMetadata(ctx, key)
 	return
 }
 
 func (a *AdminAPI) InvalidateResource(ctx context.Context, r *http.Request) (err error) {
 	key := cache.NewKeygen(r, a.cfg).String()
-	md, found, _ := a.getMetadata(ctx, key)
+	md, found := a.getMetadata(ctx, key)
 	if !found {
 		return storage.ErrNotFound
 	}

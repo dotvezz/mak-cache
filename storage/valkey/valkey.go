@@ -10,6 +10,7 @@ import (
 	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/config"
 	"github.com/dotvezz/mak-cache/storage"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -34,9 +35,25 @@ type Provider[C any, T interface {
 	sets       prometheus.Counter
 	setErrors  prometheus.Counter
 	setSeconds prometheus.Histogram
+
+	singleflightGroup *singleflight.Group
 }
 
-func (p *Provider[C, T]) Get(ctx context.Context, key string) (_ T, err error) {
+func (p *Provider[C, T]) Get(ctx context.Context, key string) (ret T, err error) {
+	ch := p.singleflightGroup.DoChan(key, func() (any, error) {
+		return p.getCallback(context.WithoutCancel(ctx), key)
+	})
+
+	select {
+	case res := <-ch:
+		ret = res.Val.(T)
+		err = res.Err
+	}
+
+	return ret, err
+}
+
+func (p *Provider[C, T]) getCallback(ctx context.Context, key string) (_ T, err error) {
 	if p.getSeconds != nil {
 		start := now()
 		defer func() {
@@ -135,7 +152,8 @@ func NewProvider[C any, T interface {
 	})
 
 	return &Provider[C, T]{
-		client:  client,
-		timeout: cfg.ResolveStorageTimeout(),
+		client:            client,
+		timeout:           cfg.ResolveStorageTimeout(),
+		singleflightGroup: new(singleflight.Group),
 	}, err
 }
