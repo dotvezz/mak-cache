@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	vkey "github.com/valkey-io/valkey-go"
+	"golang.org/x/sync/singleflight"
 )
 
 func counterVal(t *testing.T, c prometheus.Counter) float64 {
@@ -167,7 +168,7 @@ func TestProvider_Metrics_GetHitMissAndErrors(t *testing.T) {
 		},
 	}
 
-	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second}
+	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second, singleflightGroup: new(singleflight.Group)}
 	reg := prometheus.NewRegistry()
 	if err := p.ProvisionMetrics("vk", reg); err != nil {
 		t.Fatalf("ProvisionMetrics() unexpected error: %v", err)
@@ -338,7 +339,7 @@ func TestProvider_Metrics_TimingObservation(t *testing.T) {
 			return newMockResult(nil, vkey.Nil)
 		},
 	}
-	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second}
+	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second, singleflightGroup: new(singleflight.Group)}
 	reg := prometheus.NewRegistry()
 	if err := p.ProvisionMetrics("vktiming", reg); err != nil {
 		t.Fatalf("ProvisionMetrics() unexpected error: %v", err)
@@ -371,7 +372,7 @@ func TestProvider_Metrics_WithoutProvisioning(t *testing.T) {
 			return newMockResult(nil, vkey.Nil)
 		},
 	}
-	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second}
+	p := &Provider[cache.Entry, *cache.Entry]{client: mock, timeout: time.Second, singleflightGroup: new(singleflight.Group)}
 
 	_, err := p.Get(context.Background(), "k1")
 	if !errors.Is(err, storage.ErrNotFound) {

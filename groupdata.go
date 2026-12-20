@@ -41,8 +41,7 @@ func (m *Middleware) getEntryGroupData(r *http.Request, e *cache.Entry) (gds []*
 func (m *Middleware) getGroupDataFromStrings(r *http.Request, groups []string) (gds []*cache.GroupData) {
 	gds = slices.Grow(gds, len(groups))
 	for _, s := range groups {
-		gd, _ := m.getOrInitializeGroupData(r.Context(), getOriginString(r), s)
-		gds = append(gds, gd)
+		gds = append(gds, m.getOrInitializeGroupData(r.Context(), getOriginString(r), s))
 	}
 
 	return gds

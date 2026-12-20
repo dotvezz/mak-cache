@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dotvezz/mak-cache/config"
+	"github.com/dotvezz/mak-cache/hash/fnv1a"
 	"github.com/dotvezz/mak-cache/headers"
 )
 
@@ -120,9 +121,15 @@ func (k *Keygen) String() string {
 		}
 	}
 
-	// TODO: configurable hash functions
-	hash := md5.Sum([]byte(sb.String()))
-	k.memoized = hex.EncodeToString(hash[:])
+	switch {
+	case k.cfg.Key.NoHash:
+		k.memoized = sb.String()
+	case k.cfg.Key.FNVHash:
+		k.memoized = fnv1a.FNV1aHexString(sb.String())
+	default:
+		hash := md5.Sum([]byte(sb.String()))
+		k.memoized = hex.EncodeToString(hash[:])
+	}
 	return k.memoized
 }
 
@@ -138,7 +145,10 @@ func buildQueryString(r *http.Request, cfg config.CacheKeyConfig) string {
 		return buildUnsortedQueryString(r, cfg)
 	}
 
-	qs := r.URL.Query()
+	var qs url.Values
+	if r.URL.RawQuery != "" {
+		qs = r.URL.Query()
+	}
 	for i := range cfg.StripQueryParams {
 		qs.Del(cfg.StripQueryParams[i])
 	}

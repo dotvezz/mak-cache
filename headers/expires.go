@@ -8,7 +8,8 @@ import (
 type Expires time.Time
 
 func (e Expires) String() string {
-	return time.Time(e).UTC().Format(http.TimeFormat)
+	var buf [len(http.TimeFormat)]byte
+	return string(time.Time(e).UTC().AppendFormat(buf[:0], http.TimeFormat))
 }
 
 func (e *Expires) FromString(v string) error {

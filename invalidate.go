@@ -23,7 +23,7 @@ func (m *Middleware) handleAndInvalidate(w http.ResponseWriter, r *http.Request,
 			}
 		}
 
-		if md, found, _ := m.getMetadata(r.Context(), cacheStatus.Key); found && md != nil {
+		if md, found := m.getMetadata(r.Context(), cacheStatus.Key); found && md != nil {
 			md.NeedsRevalidation = true
 			_ = m.updateMetadata(r.Context(), cacheStatus.Key, md)
 		}

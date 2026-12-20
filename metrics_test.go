@@ -454,8 +454,6 @@ func TestMiddleware_Metrics_Errors(t *testing.T) {
 			entryStorage:                failingEntryStorage{err: errors.New("storage failure")},
 			fwdSingleflightGroup:        new(singleflight.Group),
 			revalidateSingleFlightGroup: new(singleflight.Group),
-			metadataSingleFlightGroup:   new(singleflight.Group),
-			entrySingleFlightGroup:      new(singleflight.Group),
 		}
 		if err := h.ProvisionMetrics(prefix, reg); err != nil {
 			t.Fatalf("ProvisionMetrics() unexpected error: %v", err)

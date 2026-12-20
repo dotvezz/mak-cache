@@ -45,6 +45,12 @@ type CacheKeyConfig struct {
 
 	// NoQuerySort disables sorting of query parameters in the cache key.
 	NoQuerySort bool `json:"no_query_sort" yaml:"no_query_sort"`
+
+	// FNVHash switches the cache key hash to hash/fnv instead of md5
+	FNVHash bool `json:"fnv_hash" yaml:"fnv_hash"`
+
+	// NoHash disables hashing of the cache key components instead of md5
+	NoHash bool `json:"no_hash" yaml:"no_hash"`
 }
 
 // StorageConfig holds the configuration for a single instance of a storage provider. Each field is mutually exclusive;

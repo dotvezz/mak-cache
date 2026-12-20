@@ -41,9 +41,6 @@ type Middleware struct {
 
 	fwdSingleflightGroup        *singleflight.Group
 	revalidateSingleFlightGroup *singleflight.Group
-	metadataSingleFlightGroup   *singleflight.Group
-	entrySingleFlightGroup      *singleflight.Group
-	groupSingleFlightGroup      *singleflight.Group
 }
 
 type options struct {
@@ -99,9 +96,6 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 
 		fwdSingleflightGroup:        new(singleflight.Group),
 		revalidateSingleFlightGroup: new(singleflight.Group),
-		metadataSingleFlightGroup:   new(singleflight.Group),
-		entrySingleFlightGroup:      new(singleflight.Group),
-		groupSingleFlightGroup:      new(singleflight.Group),
 	}
 
 	if p, ok := storage.SharedStorageProviders[o.configKey]; ok && p != nil {
@@ -314,7 +308,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	var meta *cache.Metadata
 	var found bool
 
-	meta, found, _ = m.getMetadata(context.WithoutCancel(r.Context()), cacheStatus.Key)
+	meta, found = m.getMetadata(context.WithoutCancel(r.Context()), cacheStatus.Key)
 
 	if !requests.IsSafeMethod(r.Method) {
 		cacheStatus.FwdMethod = true
@@ -354,7 +348,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	cacheStatus.Key = keygen.String()
 
 	var entry *cache.Entry
-	entry, found, cacheStatus.Collapsed = m.getEntry(r.Context(), cacheStatus.Key)
+	entry, found = m.getEntry(r.Context(), cacheStatus.Key)
 
 	if !found {
 		if len(meta.Vary) > 0 {
@@ -467,8 +461,6 @@ func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.Ca
 func (m *Middleware) replyWithEntry(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) error {
 	m.entryHeaders(w, cacheStatus, requestTime, e)
 	w.WriteHeader(e.Status)
-	rc := http.NewResponseController(w)
-	defer rc.Flush()
 	_, err := w.Write(e.Body)
 	return err
 }
