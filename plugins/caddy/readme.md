@@ -100,6 +100,8 @@ mak_cache [optional_profile_name] {
         components <component...>
         strip_query_params <param...>
         no_query_sort [bool]
+        fnv_hash [bool]
+        no_hash [bool]
     }
 
     refresh {
@@ -212,6 +214,9 @@ Controls how cache keys are computed from incoming requests:
   - `header.<Header-Name>`: A specific request header (e.g., `header.Accept`, `header.X-Country-Code`).
 - `strip_query_params <param...>`: Strips specific query string parameters from the cache key (e.g., `utm_source`, `utm_medium`, `utm_campaign`, `fbclid`).
 - `no_query_sort [bool]`: Disables alphabetical sorting of query string parameters. Default is `false` (parameters are sorted to normalize keys).
+- `fnv_hash [bool]`: Hashes cache keys using 64-bit FNV-1a instead of MD5.
+- `no_hash [bool]`: Disables hashing of cache key components, using the raw concatenated key string directly. Takes precedence over `fnv_hash` if both are enabled.
+*(Default key hashing is MD5 if neither `fnv_hash` nor `no_hash` is enabled).*
 
 #### `refresh`
 Controls asynchronous background revalidation (RFC 5861 `stale-while-revalidate`):
@@ -431,7 +436,7 @@ Unsupported HTTP methods return `405 Method Not Allowed`. Unknown profile keys, 
 
 ### Resource Endpoints (`/mak_cache/{key}/resources`)
 
-Constructs a synthetic request from query parameters to compute the cache key using the profile's `key` configuration (including query parameter sorting and `strip_query_params`).
+Constructs a synthetic request from query parameters to compute the cache key using the profile's `key` configuration (including query parameter sorting, `strip_query_params`, and key hashing options).
 
 #### Query Parameters
 - `url` *(required)*: Full URL of the resource (e.g., `https://api.example.com/items/123?page=1`). Include any URL components (`scheme`, `host`, `port`, `path`, `query`) referenced by your `key.components` configuration (defaults to `host`, `path`, `query`).
