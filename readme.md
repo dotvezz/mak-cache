@@ -82,7 +82,7 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
     - **Request Coalesce / Collapsing**: Aggressively coalesces requests, metadata and entry storage fetches, and revalidation calls to upstream origins.
     - **TTL Splay / Jitter**: Configurable downstream TTL jitter to prevent thundering herds triggered by client synchronization.
 - **Advanced Cache Key Generation w/ Canonicalization**:
-    - Configurable Key Hashing (MD5 dby efault, configurable to CRC32 or SHA256) 
+    - Configurable key hashing (MD5 by default, configurable to 64-bit FNV-1a via `Key.FNVHash`, or unhashed raw keys via `Key.NoHash`).
     - Configurable key components: `scheme`, `host`, `port`, `method`, `path`, `query`, and arbitrary request headers
       (`header.<Name>`).
     - Request header canonicalization (`Accept`, `Accept-Language`, `Cache-Control`, ordered `Cache-Groups`, and  `Accept-Encoding` ranked by compression algorithms) to minimize bytes across the wire, maximize cache hit rates, and prevent key fragmentation.
@@ -273,6 +273,8 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 				Components:       []string{"host", "path", "query"},
 				StripQueryParams: []string{"utm_source", "utm_medium", "utm_campaign", "fbclid"},
 				NoQuerySort:      false, // Normalized query parameter ordering
+				FNVHash:          false, // MD5 by default; set FNVHash for FNV-1a or NoHash to disable hashing
+				NoHash:           false,
 			},
 
 			// Asynchronous background refresh
@@ -319,7 +321,7 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 ### Available Operations
 
 - **`GetResource(ctx context.Context, r *http.Request) (md *cache.Metadata, found bool)`**
-  Computes the cache key for `r` using the middleware's `Key` configuration (`Components`, `StripQueryParams`, query sorting, etc.) and returns the stored `*cache.Metadata` (`ETag`, `Vary`, `CacheControl`, `Date`, `Expires`, `Evict`, `NeedsRevalidation`, and `CacheGroups`).
+  Computes the cache key for `r` using the middleware's `Key` configuration (`Components`, `StripQueryParams`, query sorting, hashing options, etc.) and returns the stored `*cache.Metadata` (`ETag`, `Vary`, `CacheControl`, `Date`, `Expires`, `Evict`, `NeedsRevalidation`, and `CacheGroups`).
 - **`InvalidateResource(ctx context.Context, r *http.Request) error`**
   Marks the cached metadata matching `r` with `NeedsRevalidation = true`, forcing the next request for that resource to revalidate with the upstream origin before serving. Returns `storage.ErrNotFound` if the resource is not cached.
 - **`GetGroupData(ctx context.Context, tls bool, host, groupName string) (gd *cache.GroupData, found bool)`**
@@ -376,7 +378,7 @@ Cache-Status: github.com/dotvezz/mak-cache; hit; ttl=540; key=1da3b6a6967c85e0e8
 
 - `hit`: The response was served directly from cache.
 - `ttl=<seconds>`: Remaining lifetime of the cached entry.
-- `key=<hash>`: Cache key used for the lookup.
+- `key=<key>`: Cache key used for the lookup (hashed by default, or raw when `Key.NoHash` is enabled).
 - `collapsed`: The request was coalesced with an in-flight request, preventing origin stampede.
 - `stored`: The response was newly stored into cache storage.
 - `fwd=<reason>`: The request was forwarded to the upstream origin handler. Reasons include:
@@ -429,6 +431,8 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `Key.Components`                     | `[]string`                   | `["host", "path", "query"]` | Components forming the cache key (`scheme`, `host`, `port`, `method`, `path`, `query`, `header.<Name>`,  `query.<Name>`). |
 | `Key.StripQueryParams`               | `[]string`                   | `nil`                       | Query parameters to strip from the cache key.                                                            |
 | `Key.NoQuerySort`                    | `bool`                       | `false`                     | Disables sorting/normalization of query string parameters.                                               |
+| `Key.FNVHash`                        | `bool`                       | `false`                     | Use 64-bit FNV-1a for cache key hashing instead of MD5.                                                  |
+| `Key.NoHash`                         | `bool`                       | `false`                     | Disables cache key hashing, using the raw concatenated key components instead of MD5.                    |
 | `Refresh.Disable`                    | `bool`                       | `false`                     | Disables asynchronous background revalidation.                                                           |
 | `Refresh.Timeout`                    | `time.Duration`              | `30s`                       | Maximum duration to wait for background refresh.                                                         |
 | `Forward.Timeout`                    | `time.Duration`              | `30s`                       | Maximum duration to wait for a forwarded upstream origin request.                                        |
