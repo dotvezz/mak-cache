@@ -9,7 +9,7 @@
 		}
 
 		key {
-			no_hash
+			fnv_hash
 		}
 
 		metadata in_memory 128MB

@@ -1,18 +1,12 @@
 package fnv1a
 
-import "strconv"
-
-const (
-	offset64 = 14695981039346656037
-	prime64  = 1099511628211
+import (
+	"hash/fnv"
+	"strconv"
 )
 
 func FNV1aHexString(s string) string {
-	var h uint64 = offset64
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= prime64
-	}
-
-	return strconv.FormatUint(h, 16)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return strconv.FormatUint(h.Sum64(), 16)
 }
