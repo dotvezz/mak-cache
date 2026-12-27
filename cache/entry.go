@@ -19,6 +19,19 @@ type Entry struct {
 	Headers [][2]string
 
 	heapSize atomic.Int64
+	reader   io.Reader
+}
+
+func (e *Entry) Read(p []byte) (n int, err error) {
+	if e.reader == nil {
+		return 0, io.EOF
+	}
+
+	return e.reader.Read(p)
+}
+
+func (e *Entry) SetReader(r io.Reader) {
+	e.reader = r
 }
 
 func (e *Entry) RefreshHeapSize() {
