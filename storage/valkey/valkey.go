@@ -53,7 +53,7 @@ func (p *Provider[C, T]) Get(ctx context.Context, key string) (ret T, err error)
 	return ret, err
 }
 
-func (p *Provider[C, T]) getCallback(ctx context.Context, key string) (_ T, err error) {
+func (p *Provider[C, T]) getCallback(ctx context.Context, key string) (v T, err error) {
 	if p.getSeconds != nil {
 		start := now()
 		defer func() {
@@ -73,8 +73,7 @@ func (p *Provider[C, T]) getCallback(ctx context.Context, key string) (_ T, err 
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 
-	var value C
-	v := T(&value)
+	v = new(C)
 	var bs []byte
 	bs, err = p.client.Do(ctx, p.client.B().Get().Key(key).Build()).AsBytes()
 

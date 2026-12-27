@@ -13,10 +13,10 @@ run\:caddy: build\:caddy
 	./caddy run -c ./plugins/caddy/Caddyfile
 
 build\:caddy-debug:
-	XCADDY_DEBUG=1 make build
+	XCADDY_DEBUG=1 make build:caddy
 
 run\:caddy-debug: build\:caddy-debug
-	go tool dlv --listen=:2345 --headless=true --api-version=2 --accept-multiclient exec ./caddy run
+	go tool dlv --listen=:2345 --headless=true --api-version=2 --accept-multiclient exec ./caddy -- run -c ./plugins/caddy/Caddyfile
 
 test:
 	go test -v -cover ./...

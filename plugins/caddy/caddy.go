@@ -448,7 +448,7 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 	providerName := args[0]
 	switch providerName {
 	case "files":
-		s.Files = &config.FileConfig{}
+		s.Files = &config.FilesConfig{}
 		if len(args) == 1 {
 			nesting := h.Nesting()
 			for h.NextBlock(nesting) {
@@ -468,7 +468,7 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 					}
 					s.Files.Directory = filepath.Clean(valStr)
 				default:
-					return s, h.Errf("unknown in_memory/otter storage configuration subkey %q", subKey)
+					return s, h.Errf("unknown files storage configuration subkey %q", subKey)
 				}
 			}
 		} else {
