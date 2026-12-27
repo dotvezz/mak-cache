@@ -15,7 +15,6 @@ var now = time.Now
 
 type Provider[T storage.Storable] struct {
 	cache *otter.Cache[string, T]
-	now   func() time.Time
 
 	hits       prometheus.Counter
 	gets       prometheus.Counter
@@ -86,6 +85,5 @@ func NewProvider[T storage.Storable](cfg config.OtterConfig) (*Provider[T], erro
 
 	return &Provider[T]{
 		cache: c,
-		now:   now,
 	}, nil
 }

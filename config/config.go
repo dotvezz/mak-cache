@@ -60,6 +60,13 @@ type StorageConfig struct {
 	Otter *OtterConfig `json:"otter,omitempty" yaml:"otter,omitempty"`
 	// Valkey sets a storage engine/provider supporting Valkey and Redis (at least Redis Version 6)
 	Valkey *ValkeyConfig `json:"valkey,omitempty" yaml:"valkey,omitempty"`
+	// Files sets a storage engine/provider to run on disk and serve results from the disk.
+	Files *FileConfig `json:"files,omitempty" yaml:"files,omitempty"`
+}
+
+type FileConfig struct {
+	StorageLimit uint64 `json:"storage_limit" yaml:"storage_limit"`
+	Directory    string `json:"directory" yaml:"directory"`
 }
 
 type OtterConfig struct {

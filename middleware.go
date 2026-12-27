@@ -3,6 +3,7 @@ package mak
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -483,9 +484,13 @@ func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.Ca
 	}
 }
 
-func (m *Middleware) replyWithEntry(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) error {
+func (m *Middleware) replyWithEntry(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) (err error) {
 	m.entryHeaders(w, cacheStatus, requestTime, e)
 	w.WriteHeader(e.Status)
-	_, err := w.Write(e.Body)
+	if len(e.Body) > 0 {
+		_, err = w.Write(e.Body)
+	} else {
+		_, err = io.Copy(w, e)
+	}
 	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -438,15 +439,41 @@ func parseTimingConfig(h caddyfileHelper, t *config.TimingConfig) (err error) {
 	return nil
 }
 
-func parseStorageConfig(h caddyfileHelper) (config.StorageConfig, error) {
+func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 	var valStr string
-	var s config.StorageConfig
 	args := h.RemainingArgs()
 	if len(args) < 1 || len(args) > 2 {
 		return s, h.Errf("expected one or two arguments for storage provider name, got %d: %v", len(args), args)
 	}
 	providerName := args[0]
 	switch providerName {
+	case "files":
+		s.Files = &config.FileConfig{}
+		if len(args) == 1 {
+			nesting := h.Nesting()
+			for h.NextBlock(nesting) {
+				subKey := h.Val()
+				switch subKey {
+				case "storage_limit":
+					if !h.Args(&valStr) {
+						return s, h.ArgErr()
+					}
+					s.Files.StorageLimit, err = parseBytes(valStr)
+					if err != nil {
+						return s, h.Errf("invalid storage_limit value %q: %v", valStr, err)
+					}
+				case "directory":
+					if !h.Args(&valStr) {
+						return s, h.ArgErr()
+					}
+					s.Files.Directory = filepath.Clean(valStr)
+				default:
+					return s, h.Errf("unknown in_memory/otter storage configuration subkey %q", subKey)
+				}
+			}
+		} else {
+			return s, h.Errf("unexpected argument %q for storage provider %q", args[1], providerName)
+		}
 	case "otter", "in_memory":
 		s.Otter = &config.OtterConfig{}
 		if len(args) == 1 {
@@ -465,17 +492,10 @@ func parseStorageConfig(h caddyfileHelper) (config.StorageConfig, error) {
 		} else {
 			valStr = args[1]
 		}
-
-		val, err := strconv.Atoi(valStr)
-		if err != nil {
-			var val2 uint64
-			val2, err = humanize.ParseBytes(valStr)
-			val = int(val2)
-		}
+		s.Otter.MemoryLimit, err = parseBytes(valStr)
 		if err != nil {
 			return s, h.Errf("invalid memory_limit value %q: %v", valStr, err)
 		}
-		s.Otter.MemoryLimit = uint64(val)
 	case "valkey", "redis":
 		s.Valkey = &config.ValkeyConfig{}
 		if len(args) == 2 {
@@ -490,7 +510,6 @@ func parseStorageConfig(h caddyfileHelper) (config.StorageConfig, error) {
 					return s, h.ArgErr()
 				}
 			case "timeout":
-				var err error
 				s.Valkey.Timeout, err = parseDurationArg(h)
 				if err != nil {
 					return s, err
@@ -503,4 +522,15 @@ func parseStorageConfig(h caddyfileHelper) (config.StorageConfig, error) {
 		return s, h.Errf("unknown storage provider %q", providerName)
 	}
 	return s, nil
+}
+
+func parseBytes(s string) (uint64, error) {
+	val, err := strconv.Atoi(s)
+	if err != nil {
+		var val2 uint64
+		val2, err = humanize.ParseBytes(s)
+		val = int(val2)
+	}
+
+	return uint64(val), err
 }
