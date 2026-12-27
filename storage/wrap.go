@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"errors"
+	"io"
 
+	"github.com/dotvezz/mak-cache/cache"
 	"github.com/dotvezz/mak-cache/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -46,6 +48,14 @@ func (w Wrapper[T]) Get(ctx context.Context, k string) (v T, err error) {
 		if err == nil {
 			// Since we found it on the inner, silently try to set it on the outer to bring the entry into the
 			// nearer layer.
+			// But first, if it's a *cache.Entry then we also want to hydrate the bytes from any reader if possible
+			if entry, ok := any(v).(*cache.Entry); ok {
+				if entry.ReadCloser != nil {
+					entry.Body, _ = io.ReadAll(entry.ReadCloser)
+					entry.ReadCloser.Close()
+					entry.ReadCloser = nil
+				}
+			}
 			_ = w.outer.Set(ctx, k, v)
 		}
 	}

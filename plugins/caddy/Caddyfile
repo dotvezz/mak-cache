@@ -13,7 +13,13 @@
 		}
 
 		metadata in_memory 128MB
-		entries in_memory 2GB
+		metadata files {
+			directory /opt/cache
+		}
+		entries in_memory 1GB
+		entries files {
+			directory /opt/cache
+		}
 	}
 }
 

@@ -18,20 +18,21 @@ type Entry struct {
 	Body    []byte
 	Headers [][2]string
 
+	io.ReadCloser
+
 	heapSize atomic.Int64
-	reader   io.Reader
 }
 
-func (e *Entry) Read(p []byte) (n int, err error) {
-	if e.reader == nil {
-		return 0, io.EOF
+func (e *Entry) Close() error {
+	if e.ReadCloser == nil {
+		return nil
 	}
 
-	return e.reader.Read(p)
+	return e.ReadCloser.Close()
 }
 
-func (e *Entry) SetReader(r io.Reader) {
-	e.reader = r
+func (e *Entry) SetReader(rsc io.ReadCloser) {
+	e.ReadCloser = rsc
 }
 
 func (e *Entry) RefreshHeapSize() {
@@ -154,6 +155,45 @@ func (e *Entry) Unmarshal(r Reader) (err error) {
 
 		e.Body = make([]byte, lenBody)
 		_, err = io.ReadFull(r, e.Body)
+		if err != nil {
+			return err
+		}
+	}
+
+	return err
+}
+
+func (e *Entry) UnmarshalWithoutBody(r Reader) (err error) {
+	if err = checkSignature(r, entrySignature); err != nil {
+		return err
+	}
+
+	if err = checkVersion(r, v1); err != nil {
+		return err
+	}
+
+	err = e.Metadata.Unmarshal(r)
+	if err != nil {
+		return err
+	}
+
+	e.Headers, err = decodeHeaders(r)
+	if err != nil {
+		return err
+	}
+
+	{
+		var status uint16
+		err = binary.Read(r, binary.BigEndian, &status)
+		if err != nil {
+			return err
+		}
+		e.Status = int(status)
+	}
+
+	{
+		var lenBody uint64
+		err = binary.Read(r, binary.BigEndian, &lenBody)
 		if err != nil {
 			return err
 		}

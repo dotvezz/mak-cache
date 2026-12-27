@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/dotvezz/mak-cache/cache"
@@ -17,6 +18,7 @@ import (
 	"github.com/dotvezz/mak-cache/requests"
 	"github.com/dotvezz/mak-cache/responses"
 	"github.com/dotvezz/mak-cache/storage"
+	"github.com/dotvezz/mak-cache/storage/files"
 	"github.com/dotvezz/mak-cache/storage/hashmap"
 	"github.com/dotvezz/mak-cache/storage/otter"
 	"github.com/dotvezz/mak-cache/storage/valkey"
@@ -29,6 +31,7 @@ import (
 var (
 	defaultKey = " default " // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
 	now        = time.Now
+	bufferPool = &sync.Pool{New: func() any { return make([]byte, 128*1024) }}
 )
 
 type Middleware struct {
@@ -58,7 +61,7 @@ func addStorage[T storage.Storable](p *storage.Provider[T], store storage.Provid
 	if *p == nil {
 		*p = store
 	} else {
-		*p = storage.Wrap(*p, store)
+		*p = storage.Wrap(store, *p)
 	}
 }
 
@@ -111,6 +114,8 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 				store, err = otter.NewProvider[*cache.Entry](*cfg.Otter)
 			case cfg.Valkey != nil:
 				store, err = valkey.NewProvider[cache.Entry, *cache.Entry](*cfg.Valkey)
+			case cfg.Files != nil:
+				store, err = files.NewProvider[cache.Entry, *cache.Entry](*cfg.Files)
 			}
 			if err != nil {
 				return nil, err
@@ -135,6 +140,8 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 				store, err = otter.NewProvider[*cache.Metadata](*cfg.Otter)
 			case cfg.Valkey != nil:
 				store, err = valkey.NewProvider[cache.Metadata, *cache.Metadata](*cfg.Valkey)
+			case cfg.Files != nil:
+				store, err = files.NewProvider[cache.Metadata, *cache.Metadata](*cfg.Files)
 			}
 			if err != nil {
 				return nil, err
@@ -354,6 +361,11 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http
 	cacheStatus.Key = keygen.String()
 
 	var entry *cache.Entry
+	defer func() {
+		if entry != nil {
+			entry.Close()
+		}
+	}()
 	entry, found = m.getEntry(r.Context(), cacheStatus.Key)
 
 	if !found {
@@ -478,8 +490,6 @@ func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.Ca
 	if e.ETag != "" {
 		if _, ok := hs["ETag"]; !ok {
 			hs["ETag"] = []string{e.ETag}
-		} else {
-			hs["ETag"] = append(hs["ETag"], e.ETag)
 		}
 	}
 }
@@ -487,10 +497,12 @@ func (m *Middleware) entryHeaders(w http.ResponseWriter, cacheStatus *headers.Ca
 func (m *Middleware) replyWithEntry(w http.ResponseWriter, cacheStatus *headers.CacheStatus, requestTime time.Time, e *cache.Entry) (err error) {
 	m.entryHeaders(w, cacheStatus, requestTime, e)
 	w.WriteHeader(e.Status)
-	if len(e.Body) > 0 {
+	if e.ReadCloser == nil {
 		_, err = w.Write(e.Body)
 	} else {
-		_, err = io.Copy(w, e)
+		buf := bufferPool.Get().([]byte)
+		_, err = io.CopyBuffer(w, e.ReadCloser, buf)
+		bufferPool.Put(buf)
 	}
 	return err
 }
