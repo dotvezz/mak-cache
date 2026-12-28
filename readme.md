@@ -68,8 +68,12 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
       calculation, and heap size calculation with configurable storage limits.
     - **Distributed**: High-performance distributed key-value storage supporting Valkey or Redis (>= v6) with native TTL
       propagation.
-    - **Tiered Storage**: You can optionally combine a fast L1 in-memory cache with a L2 Redis cache. Cache hits in
-      backing layers automatically promote entries into nearer layers.
+    - **Filesystem**: On-disk storage with file locking so multiple processes can share a folder for cache storage, with LRU eviction for optional storage limits, and
+      streaming reads for cached entry bodies so responses can be served directly from disk without buffering the full
+      body in memory—enabling zero-copy `sendfile(2)` transfers when supported by the OS and connection.
+    - **Tiered Storage**: You can optionally combine a fast L1 in-memory cache with L2 filesystem, L3 Valkey/Redis, or any preferred layer arrangement
+      storage. Cache hits in backing layers automatically promote entries into nearer layers (hydrating streamed entry
+      bodies from disk readers when promoting).
     - **Decoupled Metadata Storage**: You can optionally store cache metadata (ETags, Vary headers, expiry times, linked
       keys) independently from response bodies.
     - **Configurable Group Data Storage**: Cache group revision data for RFC 9875 defaults to a lightweight in-memory
@@ -230,7 +234,7 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 				},
 			},
 
-			// Tiered cache storage: L1 Memory -> L2 Valkey/Redis
+			// Tiered cache storage: L1 Memory -> L2 Filesystem / Valkey/Redis
 			Storage: []config.StorageConfig{
 				{
 					Otter: &config.OtterConfig{
@@ -238,8 +242,14 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 					},
 				},
 				{
+					Files: &config.FilesConfig{
+						Directory:    "/var/cache/mak-cache", // L2 On-disk cache
+						StorageLimit: 10 * 1024 * 1024 * 1024, // Optional 10GB LRU limit (0 = unlimited)
+					},
+				},
+				{
 					Valkey: &config.ValkeyConfig{
-						Address: "localhost:6379",       // L2 Shared Valkey/Redis
+						Address: "localhost:6379",       // L3 Shared Valkey/Redis
 						Timeout: 50 * time.Millisecond,  // Operation timeout (default: 50ms)
 					},
 				},
@@ -421,10 +431,12 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `Timing.TTLSplay`                    | `time.Duration`              | `0`                         | Maximum random duration added to downstream TTL to prevent stampedes.                                    |
 | `Timing.StaleIfError`                | `time.Duration`              | `0`                         | Maximum staleness allowed when serving cached entries on upstream errors (RFC 5861 `stale-if-error`).    |
 | `StatusTimings`                      | `map[int]StatusTimingConfig` | `nil`                       | Custom timing rules for specific HTTP status codes (e.g. 404, 500).                                      |
-| `Storage`                            | `[]StorageConfig`            | `nil`                       | One or more storage providers (`Otter` or `Valkey`). Multiple providers form a layered cache.            |
+| `Storage`                            | `[]StorageConfig`            | `nil`                       | One or more storage providers (`Otter`, `Valkey`, or `Files`). Multiple providers form a layered cache.  |
 | `Storage[].Otter.MemoryLimit`        | `uint64`                     | `0`                         | Maximum memory limit in bytes for an Otter in-memory storage tier.                                       |
 | `Storage[].Valkey.Address`           | `string`                     | `""`                        | Network address (`host:port`) for a Valkey/Redis storage tier.                                           |
 | `Storage[].Valkey.Timeout`           | `time.Duration`              | `50ms`                      | Per-operation timeout for Valkey/Redis `Get`/`Set` calls.                                                |
+| `Storage[].Files.Directory`          | `string`                     | `""`                        | Writable directory path for on-disk filesystem storage. Streams bodies directly from `*os.File`, allowing zero-copy `sendfile(2)` when supported (see note below). |
+| `Storage[].Files.StorageLimit`       | `uint64`                     | `0`                         | Optional maximum storage size in bytes for filesystem storage (LRU eviction when > `0`).                 |
 | `MetadataStorage`                    | `[]StorageConfig`            | `nil`                       | Independent storage providers for metadata index lookups.                                                |
 | `GroupDataStorage`                   | `[]StorageConfig`            | `nil`                       | Independent storage providers for RFC 9875 group revision data (defaults to an in-memory hashmap).       |
 | `Groups.Disable`                     | `bool`                       | `false`                     | Disables RFC 9875 `Cache-Groups` and `Cache-Group-Invalidation` header handling.                         |
@@ -442,6 +454,8 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `Headers.OverrideOriginCacheControl` | `bool`                       | `false`                     | Overrides origin Cache-Control headers with configured timing (breaks RFC 9111).                         |
 | `Headers.OverrideClientCacheControl` | `bool`                       | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
 | `Prometheus.Prefix`                  | `string`                     | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |
+
+> **Note on `sendfile(2)` (Filesystem Storage):** Cached entry bodies stored on disk are streamed via the underlying `*os.File` using `io.CopyBuffer`. When serving directly from filesystem storage over an unbuffered plain-TCP, Go can automatically use `sendfile(2)` on Linux/Unix to transfer the response body without copying it through userspace. Connections using TLS, HTTP/2, or response-wrapping middleware generally fall back to buffered copying.
 
 ---
 

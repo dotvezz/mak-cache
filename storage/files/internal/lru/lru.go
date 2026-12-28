@@ -39,3 +39,12 @@ func (t Tracker) Pop() (string, bool) {
 
 	return k, true
 }
+
+func (t *Tracker) Remove(k string) bool {
+	if el, ok := t.items[k]; ok {
+		t.order.Remove(el)
+		return true
+	}
+
+	return false
+}

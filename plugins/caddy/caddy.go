@@ -458,7 +458,7 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 					if !h.Args(&valStr) {
 						return s, h.ArgErr()
 					}
-					s.Files.StorageLimit, err = parseBytes(valStr)
+					s.Files.StorageLimit, err = parseByteSize(valStr)
 					if err != nil {
 						return s, h.Errf("invalid storage_limit value %q: %v", valStr, err)
 					}
@@ -492,7 +492,7 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 		} else {
 			valStr = args[1]
 		}
-		s.Otter.MemoryLimit, err = parseBytes(valStr)
+		s.Otter.MemoryLimit, err = parseByteSize(valStr)
 		if err != nil {
 			return s, h.Errf("invalid memory_limit value %q: %v", valStr, err)
 		}
@@ -524,7 +524,7 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 	return s, nil
 }
 
-func parseBytes(s string) (uint64, error) {
+func parseByteSize(s string) (uint64, error) {
 	val, err := strconv.Atoi(s)
 	if err != nil {
 		var val2 uint64
