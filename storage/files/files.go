@@ -28,7 +28,7 @@ type Provider[C any, T interface {
 }] struct {
 	dir        string
 	bytesLimit int64
-	lru        lru.Tracker
+	lru        *lru.Tracker
 
 	// TODO: Block-aware storage consumption counting?
 	storedBytes atomic.Int64
@@ -53,13 +53,13 @@ func (p *Provider[C, T]) evict(path string) error {
 		return err
 	}
 	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		f.Close()
 		unlock()
 	}()
-	if err != nil {
-		return err
-	}
 	f2i, err := f.Stat()
 	if err != nil {
 		return err
@@ -84,7 +84,12 @@ func (p *Provider[C, T]) Get(_ context.Context, key string) (v T, err error) {
 	if err != nil {
 		return
 	}
-	defer unlock()
+	var unlocked bool
+	defer func() {
+		if !unlocked {
+			_ = unlock()
+		}
+	}()
 
 	f, err := os.Open(path)
 	if err != nil {
@@ -97,21 +102,25 @@ func (p *Provider[C, T]) Get(_ context.Context, key string) (v T, err error) {
 		bf := bufio.NewReader(f)
 		err = vt.UnmarshalWithoutBody(bf)
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return
 		}
-		f.Seek(int64(-(bf.Buffered())), io.SeekCurrent)
+		_, _ = f.Seek(int64(-(bf.Buffered())), io.SeekCurrent)
 		vt.SetReader(f)
 	default:
 		v.Unmarshal(bufio.NewReader(f))
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return
 		}
 	}
 
 	if v.EvictAt().Before(now()) {
-		f.Close()
+		unlocked = true
+		_ = unlock()
+		_ = f.Close()
+		_ = p.evict(path)
+		p.lru.Remove(key)
 		return v, storage.ErrNotFound
 	}
 
@@ -160,15 +169,13 @@ func (p *Provider[C, T]) Set(_ context.Context, key string, val T) error {
 	p.storedBytes.Add(fi.Size())
 	p.lru.Touch(path)
 
-	for p.storedBytes.Load() > p.bytesLimit {
+	for p.bytesLimit > 0 && p.storedBytes.Load() > p.bytesLimit {
 		path2, ok := p.lru.Pop()
-		if !ok {
+		if !ok || path2 == path {
 			break
 		}
 
-		if err = p.evict(path2); err != nil {
-			return fmt.Errorf("error evicting %s for key %s, %w", path2, key, err)
-		}
+		_ = p.evict(path2)
 	}
 
 	return nil
@@ -187,7 +194,8 @@ func NewProvider[C any, T interface {
 
 	return &Provider[C, T]{
 		dir:        cfg.Directory,
-		bytesLimit: cfg.StorageLimit,
+		bytesLimit: int64(cfg.StorageLimit),
+		lru:        lru.NewTracker(),
 	}, nil
 }
 

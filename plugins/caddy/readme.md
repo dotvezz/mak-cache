@@ -7,7 +7,7 @@ A high-performance HTTP caching module for [Caddy v2](https://caddyserver.com/) 
 - Dynamic `Vary` response header handling
 - RFC 5861 background stale-while-revalidate refreshes
 - RFC 9875 `Cache-Groups` support with group invalidation
-- Multi-tier storage (in-memory + Valkey/Redis, etc)
+- Multi-tier storage (in-memory, filesystem with zero-copy `sendfile(2)` support when served directly from disk, Valkey/Redis, etc)
 - Decoupled metadata indexing
 - Cache Stampede Protection
   - Configurable dynamic TTL Splay to prevent thundering herds triggered by client synchronization.
@@ -88,8 +88,13 @@ mak_cache [optional_profile_name] {
     storage <in_memory|otter> <size>
     # OR
     storage <valkey|redis> <address>
+    # OR
+    storage files {
+        directory <path>
+        storage_limit <size>
+    }
 
-    metadata <in_memory|otter|valkey|redis> <config>
+    metadata <in_memory|otter|valkey|redis|files> <config>
     group_data <in_memory|otter|valkey|redis> <config>
 
     cache_groups {
@@ -173,13 +178,23 @@ Configures where cache response bodies and entries are stored. At least one stor
   ```
   - `address <host:port>`: Network address of the Valkey/Redis server.
   - `timeout <duration>`: Per-operation timeout for `Get`/`Set` calls (defaults to `50ms`).
+- **Filesystem (`files`)**:
+  ```Caddyfile
+  storage files {
+      directory /var/cache/mak-cache
+      storage_limit 10GB
+  }
+  ```
+  - `directory <path>`: Writable directory where cached files and lock files are stored.
+  - `storage_limit <size>` *(optional)*: Maximum disk usage before LRU eviction removes older entries. Accepts human-readable byte formats (e.g., `512MB`, `10GB`) or raw integer bytes. When omitted or `0`, no size limit is enforced.
+  - Uses file locking (`flock`) and streams entry response bodies directly from disk via `*os.File`. For unencrypted HTTP1 connections, this allows Caddy/Go to take advantage of `sendfile(2)` for zero-copy serving.
 - **Tiered / Layered Storage**:
-  You can declare multiple storage backends. Defining an in-memory layer followed by a Valkey layer automatically chains them:
+  You can declare multiple storage backends (such as `in_memory`, `files`, and `valkey`). Defining an in-memory layer followed by a backing layer automatically chains them:
   ```Caddyfile
   entries in_memory 128MB
   entries valkey redis-cluster.internal:6379
   ```
-  Cache lookups check L1 (in-memory) first. If L1 misses and L2 (Valkey) hits, the entry is automatically promoted back into L1. Writes and updates propagate across all tiers.
+  Cache lookups check L1 (in-memory) first. If L1 misses and L2 (e.g., `files` or `valkey`) hits, the entry is automatically promoted back into L1. Writes and updates propagate across all tiers.
 
 #### `metadata` / `metadata_storage`
 Configures a dedicated storage provider for cache key metadata (Vary headers, ETags, expiration timestamps, linked variants).
