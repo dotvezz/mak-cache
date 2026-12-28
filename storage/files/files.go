@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/dotvezz/mak-cache/config"
 	"github.com/dotvezz/mak-cache/storage"
 	"github.com/dotvezz/mak-cache/storage/files/internal/locks"
+	"github.com/dotvezz/mak-cache/storage/files/internal/lru"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -25,10 +27,11 @@ type Provider[C any, T interface {
 	storage.Storable
 }] struct {
 	dir        string
-	bytesLimit uint64
+	bytesLimit int64
+	lru        lru.Tracker
 
 	// TODO: Block-aware storage consumption counting?
-	storedBytes atomic.Uint64
+	storedBytes atomic.Int64
 
 	hits        prometheus.Counter
 	gets        prometheus.Counter
@@ -40,12 +43,42 @@ type Provider[C any, T interface {
 	setSeconds prometheus.Histogram
 }
 
+func (p *Provider[C, T]) path(key string) (string, error) {
+	return filepath.Abs(p.dir + "/" + key)
+}
+
+func (p *Provider[C, T]) evict(path string) error {
+	unlock, err := locker.Lock(path + ".lock")
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	defer func() {
+		f.Close()
+		unlock()
+	}()
+	if err != nil {
+		return err
+	}
+	f2i, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	p.storedBytes.Add(-f2i.Size())
+	os.Remove(path)
+	return nil
+}
+
 func (p *Provider[C, T]) Get(_ context.Context, key string) (v T, err error) {
 	if p.gets != nil {
 		p.gets.Inc()
 	}
 
-	path := p.dir + "/" + key
+	path, err := p.path(key)
+	if err != nil {
+		return
+	}
 
 	unlock, err := locker.RLock(path + ".lock")
 	if err != nil {
@@ -94,7 +127,10 @@ func (p *Provider[C, T]) Set(_ context.Context, key string, val T) error {
 		}()
 	}
 
-	path := p.dir + "/" + key
+	path, err := p.path(key)
+	if err != nil {
+		return err
+	}
 
 	unlock, err := locker.Lock(path + ".lock")
 	if err != nil {
@@ -114,6 +150,25 @@ func (p *Provider[C, T]) Set(_ context.Context, key string, val T) error {
 	}
 	if err = bf.Flush(); err != nil {
 		return err
+	}
+
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	p.storedBytes.Add(fi.Size())
+	p.lru.Touch(path)
+
+	for p.storedBytes.Load() > p.bytesLimit {
+		path2, ok := p.lru.Pop()
+		if !ok {
+			break
+		}
+
+		if err = p.evict(path2); err != nil {
+			return fmt.Errorf("error evicting %s for key %s, %w", path2, key, err)
+		}
 	}
 
 	return nil
