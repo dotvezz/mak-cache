@@ -127,6 +127,34 @@ func TestWrap_Get(t *testing.T) {
 			t.Errorf("got error %v, want %v", err, customErr)
 		}
 	})
+
+	t.Run("outer miss, inner non-notfound error propagates without populating outer", func(t *testing.T) {
+		innerErr := errors.New("inner failure")
+		outerSet := false
+		outer := &mockProvider{
+			getFunc: func(ctx context.Context, key string) (*cache.Entry, error) {
+				return nil, storage.ErrNotFound
+			},
+			setFunc: func(ctx context.Context, key string, val *cache.Entry) error {
+				outerSet = true
+				return nil
+			},
+		}
+		inner := &mockProvider{
+			getFunc: func(ctx context.Context, key string) (*cache.Entry, error) {
+				return nil, innerErr
+			},
+		}
+
+		wrapped := storage.Wrap[*cache.Entry](inner, outer)
+		_, err := wrapped.Get(context.Background(), "k1")
+		if !errors.Is(err, innerErr) {
+			t.Errorf("got error %v, want %v", err, innerErr)
+		}
+		if outerSet {
+			t.Error("expected outer.Set not to be called when inner returns an error")
+		}
+	})
 }
 
 func TestWrap_Set(t *testing.T) {
@@ -200,6 +228,27 @@ func TestWrap_Update(t *testing.T) {
 		}
 		if !innerUpd || !outerUpd {
 			t.Errorf("expected both to be updated, innerUpd=%v, outerUpd=%v", innerUpd, outerUpd)
+		}
+	})
+
+	t.Run("returns error when both inner and outer fail", func(t *testing.T) {
+		err1 := errors.New("inner update error")
+		err2 := errors.New("outer update error")
+		inner := &mockProvider{
+			updateFunc: func(ctx context.Context, key string, val *cache.Entry) error {
+				return err1
+			},
+		}
+		outer := &mockProvider{
+			updateFunc: func(ctx context.Context, key string, val *cache.Entry) error {
+				return err2
+			},
+		}
+
+		wrapped := storage.Wrap[*cache.Entry](inner, outer)
+		err := wrapped.Update(context.Background(), "k1", &cache.Entry{Body: []byte("v1")})
+		if err == nil {
+			t.Error("expected combined error when both updates fail, got nil")
 		}
 	})
 }

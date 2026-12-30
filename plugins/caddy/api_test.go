@@ -497,6 +497,19 @@ func TestAdminRouter_AdminAPI_Groups(t *testing.T) {
 			t.Errorf("adminInvalidateGroup() res.Summary = %q, want %q", res.Summary, "Group revision incremented")
 		}
 	})
+
+	t.Run("case_sensitive_group_name_and_insensitive_host", func(t *testing.T) {
+		rec, err := invokeAdminAPI(t, router, http.MethodGet, "/mak_cache/default/groups?tls=false&host=EXAMPLE.COM&name=products", "default", "groups")
+		if err != nil {
+			t.Fatalf("GET group with uppercase host unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+
+		_, errWrongCase := invokeAdminAPI(t, router, http.MethodGet, "/mak_cache/default/groups?tls=false&host=example.com&name=Products", "default", "groups")
+		assertAPIErrorStatus(t, errWrongCase, http.StatusNotFound)
+	})
 }
 
 func TestAdminRouter_ReloadCleanupSafety(t *testing.T) {

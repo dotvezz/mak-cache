@@ -1501,6 +1501,54 @@ func TestMiddleware_requestRequiresRevalidation(t *testing.T) {
 			},
 			want: true,
 		},
+		{
+			name: "MaxAge exceeded forces revalidation",
+			args: args{
+				reqCC: headers.CacheControl{
+					MaxAge: new(30 * time.Second),
+				},
+				entry: &cache.Entry{
+					Metadata: cache.Metadata{
+						Date:    must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z")),
+						Expires: must(time.Parse(time.RFC3339, "2023-01-02T00:00:00Z")),
+					},
+				},
+				requestTime: must(time.Parse(time.RFC3339, "2023-01-01T00:01:00Z")),
+			},
+			want: true,
+		},
+		{
+			name: "MaxAge satisfied does not force revalidation",
+			args: args{
+				reqCC: headers.CacheControl{
+					MaxAge: new(2 * time.Minute),
+				},
+				entry: &cache.Entry{
+					Metadata: cache.Metadata{
+						Date:    must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z")),
+						Expires: must(time.Parse(time.RFC3339, "2023-01-02T00:00:00Z")),
+					},
+				},
+				requestTime: must(time.Parse(time.RFC3339, "2023-01-01T00:01:00Z")),
+			},
+			want: false,
+		},
+		{
+			name: "MinFresh satisfied does not force revalidation",
+			args: args{
+				reqCC: headers.CacheControl{
+					MinFresh: new(30 * time.Second),
+				},
+				entry: &cache.Entry{
+					Metadata: cache.Metadata{
+						Date:    must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z")),
+						Expires: must(time.Parse(time.RFC3339, "2023-01-01T00:05:00Z")),
+					},
+				},
+				requestTime: must(time.Parse(time.RFC3339, "2023-01-01T00:01:00Z")),
+			},
+			want: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1509,4 +1557,103 @@ func TestMiddleware_requestRequiresRevalidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMiddleware_ServeHTTP_KeyHashing(t *testing.T) {
+	cases := []struct {
+		name    string
+		keyCfg  config.CacheKeyConfig
+		wantKey string
+	}{
+		{
+			name:    "default MD5",
+			keyCfg:  config.CacheKeyConfig{},
+			wantKey: "key=1da3b6a6967c85e0e85ccb735a3bb77d",
+		},
+		{
+			name:    "FNVHash",
+			keyCfg:  config.CacheKeyConfig{FNVHash: true},
+			wantKey: "key=" + cache.NewKeygen(httptest.NewRequest(http.MethodGet, "/cacheable", nil), &config.Config{Key: config.CacheKeyConfig{FNVHash: true}}).String(),
+		},
+		{
+			name:    "NoHash",
+			keyCfg:  config.CacheKeyConfig{NoHash: true},
+			wantKey: "key=" + cache.NewKeygen(httptest.NewRequest(http.MethodGet, "/cacheable", nil), &config.Config{Key: config.CacheKeyConfig{NoHash: true}}).String(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mw := must(New(WithConfig(config.Config{
+				Timing: config.TimingConfig{TTL: 10 * time.Second},
+				Key:    tc.keyCfg,
+				Storage: []config.StorageConfig{
+					{Otter: &config.OtterConfig{MemoryLimit: must(humanize.ParseBytes("10MB"))}},
+				},
+			})))
+			handle := mw(new(mock_origin.MockOrigin)).ServeHTTP
+
+			rec := httptest.NewRecorder()
+			handle(rec, httptest.NewRequest(http.MethodGet, "/cacheable", nil))
+			cs := rec.Result().Header.Get("Cache-Status")
+			if !strings.Contains(cs, tc.wantKey) {
+				t.Errorf("Cache-Status = %q, want substring %q", cs, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestMiddleware_ServeHTTP_OverrideCacheControlHeaders(t *testing.T) {
+	t.Run("OverrideOriginCacheControl caches no-store origin response", func(t *testing.T) {
+		mw := must(New(WithConfig(config.Config{
+			Timing:  config.TimingConfig{TTL: 10 * time.Second},
+			Headers: config.HeadersConfig{OverrideOriginCacheControl: true},
+			Storage: []config.StorageConfig{
+				{Otter: &config.OtterConfig{MemoryLimit: must(humanize.ParseBytes("10MB"))}},
+			},
+		})))
+		mockOrigin := new(mock_origin.MockOrigin)
+		handle := mw(mockOrigin).ServeHTTP
+
+		rec1 := httptest.NewRecorder()
+		handle(rec1, httptest.NewRequest(http.MethodGet, "/cache-control/no-store?override_origin=1", nil))
+		if got := rec1.Result().Header.Get("Cache-Status"); !strings.Contains(got, "stored") {
+			t.Errorf("first request Cache-Status = %q, want 'stored'", got)
+		}
+
+		rec2 := httptest.NewRecorder()
+		handle(rec2, httptest.NewRequest(http.MethodGet, "/cache-control/no-store?override_origin=1", nil))
+		if got := rec2.Result().Header.Get("Cache-Status"); !strings.Contains(got, "hit") {
+			t.Errorf("second request Cache-Status = %q, want 'hit'", got)
+		}
+		if mockOrigin.RequestCount() != 1 {
+			t.Errorf("Origin Request Count = %d, want 1", mockOrigin.RequestCount())
+		}
+	})
+
+	t.Run("OverrideClientCacheControl ignores client no-cache", func(t *testing.T) {
+		mw := must(New(WithConfig(config.Config{
+			Timing:  config.TimingConfig{TTL: 10 * time.Second},
+			Headers: config.HeadersConfig{OverrideClientCacheControl: true},
+			Storage: []config.StorageConfig{
+				{Otter: &config.OtterConfig{MemoryLimit: must(humanize.ParseBytes("10MB"))}},
+			},
+		})))
+		mockOrigin := new(mock_origin.MockOrigin)
+		handle := mw(mockOrigin).ServeHTTP
+
+		rec1 := httptest.NewRecorder()
+		handle(rec1, httptest.NewRequest(http.MethodGet, "/cacheable?override_client=1", nil))
+
+		req2 := httptest.NewRequest(http.MethodGet, "/cacheable?override_client=1", nil)
+		req2.Header.Set("Cache-Control", "no-cache")
+		rec2 := httptest.NewRecorder()
+		handle(rec2, req2)
+		if got := rec2.Result().Header.Get("Cache-Status"); !strings.Contains(got, "hit") {
+			t.Errorf("second request Cache-Status = %q, want 'hit'", got)
+		}
+		if mockOrigin.RequestCount() != 1 {
+			t.Errorf("Origin Request Count = %d, want 1", mockOrigin.RequestCount())
+		}
+	})
 }

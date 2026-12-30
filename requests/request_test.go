@@ -17,6 +17,9 @@ func TestIsSafeMethod(t *testing.T) {
 		{http.MethodDelete, false},
 		{http.MethodPatch, false},
 		{http.MethodOptions, false},
+		{http.MethodTrace, false},
+		{http.MethodConnect, false},
+		{"", false},
 	}
 
 	for _, tt := range tests {

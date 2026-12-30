@@ -51,6 +51,80 @@ func TestKeygen(t *testing.T) {
 		if key1 == keyGet {
 			t.Errorf("expected different key when method changes")
 		}
+
+		// Changing scheme should alter key when 'scheme' component is included
+		reqHTTP, _ := http.NewRequest("POST", "http://example.com:8080/foo/bar?param=1", nil)
+		reqHTTP.Header.Set("X-Custom-Header", "my-value")
+		if key1 == cache.NewKeygen(reqHTTP, cfg).String() {
+			t.Errorf("expected different key when scheme changes")
+		}
+
+		// Changing host should alter key when 'host' component is included
+		reqHost, _ := http.NewRequest("POST", "https://other.example.com:8080/foo/bar?param=1", nil)
+		reqHost.Header.Set("X-Custom-Header", "my-value")
+		if key1 == cache.NewKeygen(reqHost, cfg).String() {
+			t.Errorf("expected different key when host changes")
+		}
+
+		// Changing port should alter key when 'port' component is included
+		reqPort, _ := http.NewRequest("POST", "https://example.com:9443/foo/bar?param=1", nil)
+		reqPort.Header.Set("X-Custom-Header", "my-value")
+		if key1 == cache.NewKeygen(reqPort, cfg).String() {
+			t.Errorf("expected different key when port changes")
+		}
+
+		// Changing path should alter key when 'path' component is included
+		reqPath, _ := http.NewRequest("POST", "https://example.com:8080/foo/baz?param=1", nil)
+		reqPath.Header.Set("X-Custom-Header", "my-value")
+		if key1 == cache.NewKeygen(reqPath, cfg).String() {
+			t.Errorf("expected different key when path changes")
+		}
+
+		// Changing header should alter key when 'header.<Name>' component is included
+		reqHdr, _ := http.NewRequest("POST", "https://example.com:8080/foo/bar?param=1", nil)
+		reqHdr.Header.Set("X-Custom-Header", "other-value")
+		if key1 == cache.NewKeygen(reqHdr, cfg).String() {
+			t.Errorf("expected different key when header value changes")
+		}
+	})
+
+	t.Run("specific query parameter component (query.<Name>)", func(t *testing.T) {
+		cfg := &config.Config{Key: config.CacheKeyConfig{
+			Components: []string{"host", "path", "query.version"},
+		}}
+
+		reqV1A, _ := http.NewRequest("GET", "http://example.com/api?version=1&noise=a", nil)
+		reqV1B, _ := http.NewRequest("GET", "http://example.com/api?version=1&noise=b", nil)
+		reqV2, _ := http.NewRequest("GET", "http://example.com/api?version=2&noise=a", nil)
+
+		if k1, k2 := cache.NewKeygen(reqV1A, cfg).String(), cache.NewKeygen(reqV1B, cfg).String(); k1 != k2 {
+			t.Errorf("expected unrelated query param to be ignored: %q != %q", k1, k2)
+		}
+		if k1, k2 := cache.NewKeygen(reqV1A, cfg).String(), cache.NewKeygen(reqV2, cfg).String(); k1 == k2 {
+			t.Errorf("expected changing query.version to alter key, both were %q", k1)
+		}
+	})
+
+	t.Run("hashing options: MD5 default, FNVHash, and NoHash", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/items?b=2&a=1", nil)
+
+		md5Key := cache.NewKeygen(req, &config.Config{Key: config.CacheKeyConfig{}}).String()
+		fnvKey := cache.NewKeygen(req, &config.Config{Key: config.CacheKeyConfig{FNVHash: true}}).String()
+		rawKey := cache.NewKeygen(req, &config.Config{Key: config.CacheKeyConfig{NoHash: true}}).String()
+		bothKey := cache.NewKeygen(req, &config.Config{Key: config.CacheKeyConfig{FNVHash: true, NoHash: true}}).String()
+
+		if len(md5Key) != 32 {
+			t.Errorf("expected default MD5 hex key length 32, got %d (%q)", len(md5Key), md5Key)
+		}
+		if len(fnvKey) == 0 || fnvKey == md5Key {
+			t.Errorf("expected FNVHash key (%q) to be non-empty and differ from MD5 key (%q)", fnvKey, md5Key)
+		}
+		if len(rawKey) == 0 || rawKey == md5Key || rawKey == fnvKey {
+			t.Errorf("expected NoHash key (%q) to differ from MD5 (%q) and FNVHash (%q)", rawKey, md5Key, fnvKey)
+		}
+		if bothKey != rawKey {
+			t.Errorf("expected NoHash to take precedence over FNVHash: got %q, want %q", bothKey, rawKey)
+		}
 	})
 
 	t.Run("NoQuerySort flag", func(t *testing.T) {

@@ -47,12 +47,32 @@ func TestOneShot(t *testing.T) {
 		rec := NewRecorder()
 
 		rec.Header().Set("X-Foo", "Bar")
+		rec.WriteHeader(http.StatusAccepted)
 		_, _ = rec.Write([]byte("some data"))
 
 		rec.Reset()
 
 		if len(rec.Header()) != 0 {
 			t.Errorf("expected empty header after Reset, got %v", rec.Header())
+		}
+		if rec.Buf.Len() != 0 {
+			t.Errorf("expected empty body buffer after Reset, got %q", rec.Buf.String())
+		}
+	})
+
+	t.Run("multiple writes append to buffer", func(t *testing.T) {
+		rec := NewRecorder()
+		rec.WriteHeader(http.StatusOK)
+
+		if _, err := rec.Write([]byte("hello ")); err != nil {
+			t.Fatalf("first Write() error: %v", err)
+		}
+		if _, err := rec.Write([]byte("world")); err != nil {
+			t.Fatalf("second Write() error: %v", err)
+		}
+
+		if got := rec.Buf.String(); got != "hello world" {
+			t.Errorf("Buf.String() = %q, want %q", got, "hello world")
 		}
 	})
 }

@@ -38,6 +38,16 @@ func TestAcceptEncoding_String(t *testing.T) {
 			vals: []string{"unknown-enc", "gzip"},
 			want: "gzip",
 		},
+		{
+			name: "duplicate encodings deduplicated",
+			vals: []string{"gzip", "br", "gzip", "br"},
+			want: "br, gzip",
+		},
+		{
+			name: "mixed case encodings normalized",
+			vals: []string{"GZIP", "Br", "ZSTD"},
+			want: "zstd, br, gzip",
+		},
 	}
 
 	for _, tt := range tests {

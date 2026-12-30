@@ -120,6 +120,80 @@ func TestProvider_Metadata_SetGet(t *testing.T) {
 	}
 }
 
+func TestProvider_GroupData_SetGet(t *testing.T) {
+	ctx := context.Background()
+	p, err := NewProvider[cache.GroupData, *cache.GroupData](config.FilesConfig{
+		Directory: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewProvider error: %v", err)
+	}
+
+	want := &cache.GroupData{
+		Name:     "products",
+		Revision: 3,
+	}
+
+	if err := p.Set(ctx, "group1", want); err != nil {
+		t.Fatalf("Set() error: %v", err)
+	}
+
+	got, err := p.Get(ctx, "group1")
+	if err != nil {
+		t.Fatalf("Get() error: %v", err)
+	}
+
+	if got.Name != want.Name {
+		t.Errorf("Name = %q, want %q", got.Name, want.Name)
+	}
+	if got.Revision != want.Revision {
+		t.Errorf("Revision = %d, want %d", got.Revision, want.Revision)
+	}
+}
+
+func TestProvider_SetOverwritesExistingKey(t *testing.T) {
+	ctx := context.Background()
+	p, err := NewProvider[cache.Entry, *cache.Entry](config.FilesConfig{
+		Directory: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewProvider error: %v", err)
+	}
+
+	evict := time.Now().Add(5 * time.Minute)
+	if err := p.Set(ctx, "k", &cache.Entry{
+		Status:   200,
+		Body:     []byte("initial-longer-body"),
+		Metadata: cache.Metadata{Evict: evict},
+	}); err != nil {
+		t.Fatalf("first Set() error: %v", err)
+	}
+	if err := p.Set(ctx, "k", &cache.Entry{
+		Status:   201,
+		Body:     []byte("new"),
+		Metadata: cache.Metadata{Evict: evict},
+	}); err != nil {
+		t.Fatalf("second Set() error: %v", err)
+	}
+
+	got, err := p.Get(ctx, "k")
+	if err != nil {
+		t.Fatalf("Get() error: %v", err)
+	}
+	defer got.Close()
+
+	if got.Status != 201 {
+		t.Errorf("Status = %d, want 201", got.Status)
+	}
+	body, err := io.ReadAll(got.ReadCloser)
+	if err != nil {
+		t.Fatalf("ReadAll error: %v", err)
+	}
+	if string(body) != "new" {
+		t.Errorf("Body = %q, want %q", string(body), "new")
+	}
+}
+
 func TestProvider_GetMissingReturnsErrNotFound(t *testing.T) {
 	p, err := NewProvider[cache.Entry, *cache.Entry](config.FilesConfig{
 		Directory: t.TempDir(),

@@ -171,6 +171,16 @@ func TestCacheControl_Directives(t *testing.T) {
 			want: []string{"max-age=60"},
 		},
 		{
+			name: "empty",
+			cc:   CacheControl{},
+			want: nil,
+		},
+		{
+			name: "public without private",
+			cc:   CacheControl{Public: true, MaxAge: new(60 * time.Second)},
+			want: []string{"public", "max-age=60"},
+		},
+		{
 			name: "stale-if-error",
 			cc:   CacheControl{StaleIfError: new(60 * time.Second)},
 			want: []string{"stale-if-error=60"},
@@ -235,6 +245,11 @@ func TestCacheControl_StringAndFromString(t *testing.T) {
 	}
 	if !parsed.Public || *parsed.MaxAge != 3600*time.Second || parsed.StaleIfError == nil || *parsed.StaleIfError != 120*time.Second {
 		t.Errorf("FromString() got %+v", parsed)
+	}
+
+	var bad CacheControl
+	if err := bad.FromString("max-age=notanumber"); err == nil {
+		t.Error("FromString() with invalid max-age expected error, got nil")
 	}
 }
 
