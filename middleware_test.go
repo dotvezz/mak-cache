@@ -1502,6 +1502,21 @@ func TestMiddleware_requestRequiresRevalidation(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "No-Cache",
+			args: args{
+				reqCC: headers.CacheControl{
+					NoCache: true,
+				},
+				entry: &cache.Entry{
+					Metadata: cache.Metadata{
+						Date: must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z")),
+					},
+				},
+				requestTime: must(time.Parse(time.RFC3339, "2023-01-02T00:00:00Z")),
+			},
+			want: true,
+		},
+		{
 			name: "MaxAge exceeded forces revalidation",
 			args: args{
 				reqCC: headers.CacheControl{

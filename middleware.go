@@ -220,6 +220,10 @@ func New(optFuncs ...func(o *options)) (middleware func(next http.Handler) http.
 }
 
 func requestRequiresRevalidation(reqCC headers.CacheControl, entry *cache.Entry, requestTime time.Time) bool {
+	if reqCC.NoCache {
+		return true
+	}
+
 	ttl := entry.Expires.Sub(requestTime)
 	if reqCC.MinFresh != nil && *reqCC.MinFresh > ttl {
 		return true
