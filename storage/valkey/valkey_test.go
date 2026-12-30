@@ -217,4 +217,73 @@ func TestProvider_SetAndUpdate(t *testing.T) {
 			t.Errorf("expected Set error containing client error, got %v", err)
 		}
 	})
+
+	t.Run("client error during Update", func(t *testing.T) {
+		clientErr := errors.New("update write timeout")
+		mock := &mockClient{
+			doFunc: func(ctx context.Context, cmd vkey.Completed) vkey.ValkeyResult {
+				return newMockResult(nil, clientErr)
+			},
+		}
+
+		p := &Provider[cache.Entry, *cache.Entry]{client: mock}
+		err := p.Update(context.Background(), "k1", entry)
+		if err == nil || !errors.Is(err, clientErr) {
+			t.Errorf("expected Update error containing client error, got %v", err)
+		}
+	})
+}
+
+func TestProvider_MetadataAndGroupData_Get(t *testing.T) {
+	t.Run("Metadata", func(t *testing.T) {
+		meta := &cache.Metadata{
+			ETag:        `"meta-v1"`,
+			CacheGroups: []string{"articles", "home"},
+		}
+		buf := bytes.NewBuffer(nil)
+		if err := meta.MarshalTo(buf); err != nil {
+			t.Fatalf("MarshalTo error: %v", err)
+		}
+
+		mock := &mockClient{
+			doFunc: func(ctx context.Context, cmd vkey.Completed) vkey.ValkeyResult {
+				return newMockResult(buf.Bytes(), nil)
+			},
+		}
+
+		p := &Provider[cache.Metadata, *cache.Metadata]{client: mock, singleflightGroup: new(singleflight.Group)}
+		got, err := p.Get(context.Background(), "mk1")
+		if err != nil {
+			t.Fatalf("Get() unexpected error: %v", err)
+		}
+		if got.ETag != meta.ETag || !reflect.DeepEqual(got.CacheGroups, meta.CacheGroups) {
+			t.Errorf("got %+v, want %+v", got, meta)
+		}
+	})
+
+	t.Run("GroupData", func(t *testing.T) {
+		gd := &cache.GroupData{
+			Name:     "products",
+			Revision: 5,
+		}
+		buf := bytes.NewBuffer(nil)
+		if err := gd.MarshalTo(buf); err != nil {
+			t.Fatalf("MarshalTo error: %v", err)
+		}
+
+		mock := &mockClient{
+			doFunc: func(ctx context.Context, cmd vkey.Completed) vkey.ValkeyResult {
+				return newMockResult(buf.Bytes(), nil)
+			},
+		}
+
+		p := &Provider[cache.GroupData, *cache.GroupData]{client: mock, singleflightGroup: new(singleflight.Group)}
+		got, err := p.Get(context.Background(), "gk1")
+		if err != nil {
+			t.Fatalf("Get() unexpected error: %v", err)
+		}
+		if got.Name != gd.Name || got.Revision != gd.Revision {
+			t.Errorf("got %+v, want %+v", got, gd)
+		}
+	})
 }

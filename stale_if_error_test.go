@@ -509,3 +509,77 @@ func TestStaleIfError_OriginRecoversAfterError(t *testing.T) {
 		t.Errorf("on recovery: got status %d body %q, want 200 %q", resp3.StatusCode, string(body3), "v2")
 	}
 }
+
+func TestStaleIfError_ConfigFallback(t *testing.T) {
+	mockTime := must(time.Parse(time.RFC3339, "2023-01-01T00:00:00Z"))
+	now = func() time.Time { return mockTime }
+	defer func() { now = time.Now }()
+
+	mw, err := New(
+		WithConfig(config.Config{
+			Timing: config.TimingConfig{
+				TTL:          10 * time.Second,
+				StaleIfError: 30 * time.Second,
+			},
+			Refresh: config.RefreshConfig{
+				Disable: true,
+			},
+			Storage: []config.StorageConfig{
+				{
+					Otter: &config.OtterConfig{
+						MemoryLimit: must(humanize.ParseBytes("100MB")),
+					},
+				},
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("failed to create middleware: %v", err)
+	}
+
+	var calls atomic.Int32
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Cache-Control", "max-age=2")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("cached-body"))
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("bad-gateway"))
+	})
+
+	handle := mw(origin).ServeHTTP
+
+	// 1. Prime cache
+	rec1 := httptest.NewRecorder()
+	handle(rec1, &http.Request{Method: http.MethodGet, URL: must(url.Parse("/resource"))})
+	_ = rec1.Result().Body.Close()
+
+	// 2. Advance past max-age (2s) but within configured StaleIfError (30s)
+	mockTime = mockTime.Add(10 * time.Second)
+	rec2 := httptest.NewRecorder()
+	handle(rec2, &http.Request{Method: http.MethodGet, URL: must(url.Parse("/resource"))})
+	resp2 := rec2.Result()
+	body2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+
+	if resp2.StatusCode != http.StatusOK || string(body2) != "cached-body" {
+		t.Errorf("within config StaleIfError: got status %d body %q, want 200 %q", resp2.StatusCode, string(body2), "cached-body")
+	}
+	if calls.Load() != 2 {
+		t.Errorf("origin calls: got %d, want 2", calls.Load())
+	}
+
+	// 3. Advance past max-age + configured StaleIfError (2s + 30s = 32s)
+	mockTime = mockTime.Add(30 * time.Second)
+	rec3 := httptest.NewRecorder()
+	handle(rec3, &http.Request{Method: http.MethodGet, URL: must(url.Parse("/resource"))})
+	resp3 := rec3.Result()
+	body3, _ := io.ReadAll(resp3.Body)
+	_ = resp3.Body.Close()
+
+	if resp3.StatusCode != http.StatusBadGateway || string(body3) != "bad-gateway" {
+		t.Errorf("after config StaleIfError expired: got status %d body %q, want 502 %q", resp3.StatusCode, string(body3), "bad-gateway")
+	}
+}

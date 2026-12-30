@@ -130,7 +130,7 @@ func (m *Middleware) forward(
 	w http.ResponseWriter,
 	r *http.Request,
 	cacheStatus *headers.CacheStatus,
-	reqCacheControl headers.CacheControl,
+	reqCC headers.CacheControl,
 	requestTime time.Time,
 	next http.Handler,
 	entry *cache.Entry,
@@ -176,9 +176,11 @@ func (m *Middleware) forward(
 		// When we're getting an error from upstream, and it's eligible under stale-if-error config or directives,
 		// replace the new entry with the cached/stale one
 		switch {
-		case respCC.StaleIfError != nil && entry.Expires.Add(*respCC.StaleIfError).After(requestTime),
-			!m.Config.Headers.OverrideClientCacheControl && reqCacheControl.StaleIfError != nil && entry.Expires.Add(*reqCacheControl.StaleIfError).After(requestTime),
-			m.Config.Headers.OverrideClientCacheControl && entry.Expires.Add(m.Config.Timing.StaleIfError).After(requestTime):
+		case reqCC.StaleIfError != nil && !m.Config.Headers.OverrideClientCacheControl && entry.Expires.Add(*reqCC.StaleIfError).After(requestTime):
+			res.entry = entry
+		case respCC.StaleIfError != nil && !m.Config.Headers.OverrideOriginCacheControl && entry.Expires.Add(*respCC.StaleIfError).After(requestTime):
+			res.entry = entry
+		case entry.Expires.Add(m.Config.Timing.StaleIfError).After(requestTime):
 			res.entry = entry
 		}
 	}

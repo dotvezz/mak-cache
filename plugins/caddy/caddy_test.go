@@ -15,6 +15,7 @@ func TestParseFromCustomHelper(t *testing.T) {
 			ttl 10s
 			max_stale 5m
 			ttl_splay 1s
+			stale_if_error 2m
 		}
 		status_timings 404 500 {
 			ttl 1m
@@ -28,6 +29,12 @@ func TestParseFromCustomHelper(t *testing.T) {
 			components method path query
 			strip_query_params query1 query2
 			no_query_sort true
+			fnv_hash true
+			no_hash false
+		}
+		headers {
+			override_origin_cache_control true
+			override_client_cache_control true
 		}
 		storage otter {
 			memory_limit 5000000
@@ -60,9 +67,10 @@ func TestParseFromCustomHelper(t *testing.T) {
 
 	// Verify Timing
 	expectedTiming := config.TimingConfig{
-		TTL:      10 * time.Second,
-		MaxStale: 5 * time.Minute,
-		TTLSplay: 1 * time.Second,
+		TTL:          10 * time.Second,
+		MaxStale:     5 * time.Minute,
+		TTLSplay:     1 * time.Second,
+		StaleIfError: 2 * time.Minute,
 	}
 	if !reflect.DeepEqual(cfg.Timing, expectedTiming) {
 		t.Errorf("expected Timing %+v, got %+v", expectedTiming, cfg.Timing)
@@ -98,9 +106,20 @@ func TestParseFromCustomHelper(t *testing.T) {
 		Components:       []string{"method", "path", "query"},
 		StripQueryParams: []string{"query1", "query2"},
 		NoQuerySort:      true,
+		FNVHash:          true,
+		NoHash:           false,
 	}
 	if !reflect.DeepEqual(cfg.Key, expectedKey) {
 		t.Errorf("expected Key %+v, got %+v", expectedKey, cfg.Key)
+	}
+
+	// Verify Headers
+	expectedHeaders := config.HeadersConfig{
+		OverrideOriginCacheControl: true,
+		OverrideClientCacheControl: true,
+	}
+	if !reflect.DeepEqual(cfg.Headers, expectedHeaders) {
+		t.Errorf("expected Headers %+v, got %+v", expectedHeaders, cfg.Headers)
 	}
 
 	// Verify Storage
@@ -221,6 +240,52 @@ func TestParseFromCustomHelperErrors(t *testing.T) {
 				}
 			}`,
 		},
+		{
+			name: "invalid key fnv_hash bool",
+			input: `cache {
+				key {
+					fnv_hash not_a_bool
+				}
+			}`,
+		},
+		{
+			name: "invalid key no_hash bool",
+			input: `cache {
+				key {
+					no_hash not_a_bool
+				}
+			}`,
+		},
+		{
+			name: "unknown headers subkey",
+			input: `cache {
+				headers {
+					unknown_subkey true
+				}
+			}`,
+		},
+		{
+			name: "invalid headers override_origin_cache_control bool",
+			input: `cache {
+				headers {
+					override_origin_cache_control not_a_bool
+				}
+			}`,
+		},
+		{
+			name: "invalid valkey timeout",
+			input: `cache {
+				storage valkey localhost:6379 {
+					timeout not_a_duration
+				}
+			}`,
+		},
+		{
+			name: "invalid in_memory size",
+			input: `cache {
+				storage in_memory not_a_size
+			}`,
+		},
 	}
 
 	for _, tc := range tests {
@@ -233,5 +298,43 @@ func TestParseFromCustomHelperErrors(t *testing.T) {
 				t.Error("expected error but got nil")
 			}
 		})
+	}
+}
+
+func TestParseFromCustomHelper_StorageAliases(t *testing.T) {
+	input := `cache {
+		entries in_memory 128MB
+		entry_storage valkey localhost:6379 {
+			timeout 100ms
+		}
+		metadata in_memory 64MB
+		group_data redis {
+			address redis.internal:6379
+			timeout 75ms
+		}
+	}`
+
+	d := caddyfile.NewTestDispenser(input)
+	d.Next()
+
+	var cfg config.Config
+	if err := parseFromCustomHelper(d, &cfg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(cfg.Storage) != 2 {
+		t.Fatalf("expected 2 entry storage configs, got %d", len(cfg.Storage))
+	}
+	if cfg.Storage[0].Otter == nil || cfg.Storage[0].Otter.MemoryLimit != 128_000_000 {
+		t.Errorf("Storage[0] = %+v, want Otter with MemoryLimit 128000000", cfg.Storage[0])
+	}
+	if cfg.Storage[1].Valkey == nil || cfg.Storage[1].Valkey.Address != "localhost:6379" || cfg.Storage[1].Valkey.Timeout != 100*time.Millisecond {
+		t.Errorf("Storage[1] = %+v, want Valkey localhost:6379 timeout 100ms", cfg.Storage[1])
+	}
+	if len(cfg.MetadataStorage) != 1 || cfg.MetadataStorage[0].Otter == nil || cfg.MetadataStorage[0].Otter.MemoryLimit != 64_000_000 {
+		t.Errorf("MetadataStorage = %+v, want 1 Otter with MemoryLimit 64000000", cfg.MetadataStorage)
+	}
+	if len(cfg.GroupDataStorage) != 1 || cfg.GroupDataStorage[0].Valkey == nil || cfg.GroupDataStorage[0].Valkey.Address != "redis.internal:6379" || cfg.GroupDataStorage[0].Valkey.Timeout != 75*time.Millisecond {
+		t.Errorf("GroupDataStorage = %+v, want 1 Valkey redis.internal:6379 timeout 75ms", cfg.GroupDataStorage)
 	}
 }
