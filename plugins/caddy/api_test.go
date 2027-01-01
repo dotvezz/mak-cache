@@ -35,7 +35,7 @@ func newTestProvisionedHandler(t *testing.T, configKey string) *Handler {
 	t.Cleanup(cancel)
 
 	h := &Handler{
-		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ConfigKey: configKey,
 		Config: config.Config{
 			Timing: config.TimingConfig{

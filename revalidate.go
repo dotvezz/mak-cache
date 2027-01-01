@@ -53,12 +53,17 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 
 		ifNoneMatch := headers.IfNoneMatch{}
 		ifNoneMatch.FromHeaders(r.Header["If-None-Match"])
+		if ifNoneMatch.Empty() && entry.ETag != "" {
+			ifNoneMatch.FromHeaders([]string{entry.ETag})
+		}
 
 		r2 := r.WithContext(ctx)
 		if r2.Header == nil {
 			r2.Header = make(http.Header)
 		}
-		r2.Header.Set("If-None-Match", ifNoneMatch.String())
+		if !ifNoneMatch.Empty() {
+			r2.Header.Set("If-None-Match", ifNoneMatch.String())
+		}
 		rec := responses.NewRecorder()
 		res := revalidateCallbackRes{}
 
@@ -71,6 +76,7 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 			}
 
 			meta.Date = requestTime
+			meta.NeedsRevalidation = false
 			err = m.updateMetadata(r.Context(), key, meta)
 			if err != nil {
 				m.Logger.Error("failed to update metadata", slog.String("key", key), slog.String("error", err.Error()))
@@ -84,7 +90,8 @@ func (m *Middleware) revalidateSingleFlightCallback(r, rClone *http.Request, nex
 				m.Logger.Error("failed to update entry", slog.String("key", key), slog.String("error", err.Error()))
 			}
 			res.stored = err == nil
-			return true, nil
+			res.entry = entry
+			return res, nil
 		}
 
 		entry.FromResponse(rec)

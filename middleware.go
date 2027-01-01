@@ -29,10 +29,11 @@ import (
 )
 
 var (
-	defaultKey = " default " // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
 	now        = time.Now
 	bufferPool = &sync.Pool{New: func() any { return make([]byte, 128*1024) }}
 )
+
+const defaultKey = "default" // Spaces to make it hard to parse an accidentally colliding key from Caddyfile
 
 type Middleware struct {
 	*slog.Logger

@@ -9,6 +9,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -292,6 +293,15 @@ type ForwardConfig struct {
 	Timeout time.Duration `json:"ttl" yaml:"ttl"`
 }
 
+// PurgeConfig configures the purge functionality. It is limited specifically to the HTTP PURGE method.
+type PurgeConfig struct {
+	Enable bool `json:"enable" yaml:"enable"`
+
+	// AllowFuncs allows the HTTP PURGE method to be executed if the request matches any of the provided matchers.
+	// An empty or nil list allows all purge requests by default.
+	AllowFuncs []func(r *http.Request) (bool, error) `json:"matchers" yaml:"matchers"`
+}
+
 type HeadersConfig struct {
 	// OverrideOriginCacheControl sets the handler to override origin Cache-Control header directives with configured
 	// values if there are any conflicts, applying configured cache and timing settings even if the origin requests
@@ -341,6 +351,7 @@ type Config struct {
 	Headers    HeadersConfig    `json:"headers" yaml:"headers"`
 	Forward    ForwardConfig    `json:"forward" yaml:"forward"`
 	Groups     GroupsConfig     `json:"groups" yaml:"groups"`
+	Purge      PurgeConfig      `json:"purge" yaml:"purge"`
 
 	// StatusTimings allows negative caching for the given HTTP status codes, even if they are not typically cacheable
 	StatusTimings map[int]StatusTimingConfig `json:"status_timings,omitempty" yaml:"status_timings,omitempty"`
