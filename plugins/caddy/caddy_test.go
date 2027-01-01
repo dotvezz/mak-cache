@@ -59,11 +59,12 @@ func TestParseFromCustomHelper(t *testing.T) {
 	// Consume the outer block/directive name "cache"
 	d.Next()
 
-	var cfg config.Config
-	err := parseFromCustomHelper(d, &cfg)
+	var h Handler
+	err := h.UnmarshalCaddyfile(d)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	cfg := h.Config
 
 	// Verify Timing
 	expectedTiming := config.TimingConfig{
@@ -292,8 +293,8 @@ func TestParseFromCustomHelperErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := caddyfile.NewTestDispenser(tc.input)
 			d.Next()
-			var cfg config.Config
-			err := parseFromCustomHelper(d, &cfg)
+			var h Handler
+			err := h.UnmarshalCaddyfile(d)
 			if err == nil {
 				t.Error("expected error but got nil")
 			}
@@ -317,10 +318,11 @@ func TestParseFromCustomHelper_StorageAliases(t *testing.T) {
 	d := caddyfile.NewTestDispenser(input)
 	d.Next()
 
-	var cfg config.Config
-	if err := parseFromCustomHelper(d, &cfg); err != nil {
+	var h Handler
+	if err := h.UnmarshalCaddyfile(d); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	cfg := h.Config
 
 	if len(cfg.Storage) != 2 {
 		t.Fatalf("expected 2 entry storage configs, got %d", len(cfg.Storage))

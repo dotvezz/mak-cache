@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
-	"github.com/dotvezz/mak-cache/config"
 )
 
 func TestParseStorageConfig_Files(t *testing.T) {
@@ -22,10 +21,11 @@ func TestParseStorageConfig_Files(t *testing.T) {
 		d := caddyfile.NewTestDispenser(input)
 		d.Next()
 
-		var cfg config.Config
-		if err := parseFromCustomHelper(d, &cfg); err != nil {
+		var h Handler
+		if err := h.UnmarshalCaddyfile(d); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
+		cfg := h.Config
 
 		if len(cfg.Storage) != 1 || cfg.Storage[0].Files == nil {
 			t.Fatalf("expected 1 files storage config, got %+v", cfg.Storage)
@@ -59,10 +59,11 @@ func TestParseStorageConfig_Files(t *testing.T) {
 		d := caddyfile.NewTestDispenser(input)
 		d.Next()
 
-		var cfg config.Config
-		if err := parseFromCustomHelper(d, &cfg); err != nil {
+		var h Handler
+		if err := h.UnmarshalCaddyfile(d); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
+		cfg := h.Config
 		if got := cfg.Storage[0].Files.StorageLimit; got != 4096 {
 			t.Errorf("StorageLimit = %d, want 4096", got)
 		}
@@ -102,8 +103,8 @@ func TestParseStorageConfig_Files(t *testing.T) {
 				d := caddyfile.NewTestDispenser(tc.input)
 				d.Next()
 
-				var cfg config.Config
-				if err := parseFromCustomHelper(d, &cfg); err == nil {
+				var h Handler
+				if err := h.UnmarshalCaddyfile(d); err == nil {
 					t.Error("expected error, got nil")
 				}
 			})

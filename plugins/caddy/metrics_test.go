@@ -19,10 +19,11 @@ func TestParseFromCustomHelper_PrometheusBlock(t *testing.T) {
 	d := caddyfile.NewTestDispenser(input)
 	d.Next()
 
-	var cfg config.Config
-	if err := parseFromCustomHelper(d, &cfg); err != nil {
-		t.Fatalf("parseFromCustomHelper() unexpected error: %v", err)
+	var h Handler
+	if err := h.UnmarshalCaddyfile(d); err != nil {
+		t.Fatalf("UnmarshalCaddyfile() unexpected error: %v", err)
 	}
+	cfg := h.Config
 	if cfg.Prometheus.Prefix != "block_prefix" {
 		t.Errorf("Prometheus.Prefix = %q, want %q", cfg.Prometheus.Prefix, "block_prefix")
 	}

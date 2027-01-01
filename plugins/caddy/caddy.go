@@ -28,18 +28,6 @@ var (
 	//_ caddy.Validator             = (*Handler)(nil)
 )
 
-type caddyfileHelper interface {
-	NextBlock(int) bool
-	Nesting() int
-	Next() bool
-	Args(...*string) bool
-	Val() string
-	NextArg() bool
-	ArgErr() error
-	RemainingArgs() []string
-	Errf(format string, args ...any) error
-}
-
 const (
 	defaultKey    = "default"
 	moduleName    = "mak_cache"
@@ -57,11 +45,12 @@ func init() {
 }
 
 type Handler struct {
-	Logger    *slog.Logger
-	Config    config.Config
-	ConfigKey string
+	Config           config.Config            `json:"config"`
+	ConfigKey        string                   `json:"configKey"`
+	PurgeMatcherSets caddyhttp.RawMatcherSets `json:"purgeMatcherSets,omitempty" caddy:"namespace=http.matchers"`
 
 	middleware func(http.Handler) http.Handler
+	logger     *slog.Logger
 	adminAPI   mak.AdminAPI
 }
 
@@ -84,6 +73,18 @@ func (h *Handler) Provision(ctx caddy.Context) (err error) {
 	if h.ConfigKey == "" {
 		h.ConfigKey = defaultKey
 	}
+	mods, err := ctx.LoadModule(h, "PurgeMatcherSets")
+	if err != nil {
+		return err
+	}
+	var matcherSets caddyhttp.MatcherSets
+	err = matcherSets.FromInterface(mods)
+	if err != nil {
+		return err
+	}
+	for _, matcherSet := range matcherSets {
+		h.Config.Purge.AllowFuncs = append(h.Config.Purge.AllowFuncs, matcherSet.MatchWithError)
+	}
 	h.middleware, err = mak.New(
 		mak.WithConfig(h.Config),
 		mak.WithConfigKey(h.ConfigKey),
@@ -105,8 +106,207 @@ func (h *Handler) Cleanup() error {
 	return nil
 }
 
-func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
-	return parseFromCustomHelper(d, &h.Config)
+func (h *Handler) UnmarshalCaddyfile(disp *caddyfile.Dispenser) (err error) {
+	c := &h.Config
+	for disp.NextBlock(0) {
+		key := disp.Val()
+		switch key {
+		case "headers":
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "override_origin_cache_control":
+					c.Headers.OverrideOriginCacheControl, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "override_client_cache_control":
+					c.Headers.OverrideClientCacheControl, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				default:
+					return disp.Errf("unknown key configuration subkey %q", subKey)
+				}
+			}
+		case "timing":
+			if err := parseTimingConfig(disp, &c.Timing); err != nil {
+				return err
+			}
+		case "status_timings", "status_timing":
+			args := disp.RemainingArgs()
+			if len(args) == 0 {
+				return disp.Errf("expected at least one HTTP status code")
+			}
+			var statusCodes []int
+			for _, arg := range args {
+				code, err := strconv.Atoi(arg)
+				if err != nil {
+					return disp.Errf("invalid HTTP status code %q: %v", arg, err)
+				}
+				statusCodes = append(statusCodes, code)
+			}
+			var t config.StatusTimingConfig
+			if err = parseStatusTimingConfig(disp, &t); err != nil {
+				return err
+			}
+			if c.StatusTimings == nil {
+				c.StatusTimings = make(map[int]config.StatusTimingConfig)
+			}
+			for _, code := range statusCodes {
+				c.StatusTimings[code] = t
+			}
+		case "etag":
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "disable":
+					c.ETag.Disable, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "crc32":
+					c.ETag.CRC32, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "sha256":
+					c.ETag.SHA256, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				default:
+					return disp.Errf("unknown etag configuration subkey %q", subKey)
+				}
+			}
+		case "key":
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "components":
+					c.Key.Components = disp.RemainingArgs()
+				case "strip_query_params":
+					c.Key.StripQueryParams = disp.RemainingArgs()
+				case "no_query_sort":
+					c.Key.NoQuerySort, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "no_hash":
+					c.Key.NoHash, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "fnv_hash":
+					c.Key.FNVHash, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				default:
+					return disp.Errf("unknown key configuration subkey %q", subKey)
+				}
+			}
+		case "entry_storage", "entries", "storage":
+			s, err := parseStorageConfig(disp)
+			if err != nil {
+				return err
+			}
+			c.Storage = append(c.Storage, s)
+		case "metadata_storage", "metadata":
+			s, err := parseStorageConfig(disp)
+			if err != nil {
+				return err
+			}
+			c.MetadataStorage = append(c.MetadataStorage, s)
+		case "group_data_storage", "group_data":
+			s, err := parseStorageConfig(disp)
+			if err != nil {
+				return err
+			}
+			c.GroupDataStorage = append(c.GroupDataStorage, s)
+		case "cache_groups":
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "disable":
+					c.Groups.Disable, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				default:
+					return disp.Errf("unknown groups configuration subkey %q", subKey)
+				}
+			}
+		case "refresh":
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "disable":
+					c.Refresh.Disable, err = parseBoolArg(disp)
+					if err != nil {
+						return err
+					}
+				case "timeout":
+					c.Refresh.Timeout, err = parseDurationArg(disp)
+					if err != nil {
+						return err
+					}
+				default:
+					return disp.Errf("unknown refresh configuration subkey %q", subKey)
+				}
+			}
+		case "purge", "allow_purge":
+			c.Purge.Enable = true
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "disable":
+					c.Purge.Enable = false
+				case "require":
+					var matcherSetRaw caddy.ModuleMap
+					matcherSetRaw, err = caddyhttp.ParseCaddyfileNestedMatcherSet(disp)
+					if err != nil {
+						return err
+					}
+					h.PurgeMatcherSets = append(h.PurgeMatcherSets, matcherSetRaw)
+				default:
+					return disp.Errf("unknown refresh configuration subkey %q", subKey)
+				}
+			}
+		case "prometheus":
+			args := disp.RemainingArgs()
+			if len(args) > 1 {
+				return disp.Errf("invalid prometheus arguments: %v", args)
+			}
+			if len(args) == 1 {
+				c.Prometheus.Prefix = args[0]
+			}
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
+				switch subKey {
+				case "prefix":
+					var prefix string
+					if !disp.Args(&prefix) {
+						return disp.ArgErr()
+					}
+					c.Prometheus.Prefix = prefix
+				default:
+					return disp.Errf("unknown prometheus configuration subkey %q", subKey)
+				}
+			}
+		default:
+			return disp.Errf("unknown configuration option %q", key)
+		}
+	}
+
+	return nil
 }
 
 //func (h *Handler) Validate() error {
@@ -114,7 +314,7 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 //	panic("implement me")
 //}
 
-// registerGlobalOption registers global options for the oauth_proxy directive.
+// registerGlobalOption registers global options for the mak_cache directive.
 func registerGlobalOption(d *caddyfile.Dispenser, existing any) (any, error) {
 	d.Next() // Consume the directive name
 
@@ -136,13 +336,13 @@ func registerGlobalOption(d *caddyfile.Dispenser, existing any) (any, error) {
 		key = defaultKey
 	}
 
-	c := config.Config{}
-	err := parseFromCustomHelper(d, &c)
-	configMap[key] = c
+	h := Handler{}
+	err := h.UnmarshalCaddyfile(d)
+	configMap[key] = h.Config
 	return configMap, err
 }
 
-// parseCaddyfile parses the oauth_proxy directive from Caddyfile.
+// parseCaddyfile parses the mak_cache directive from Caddyfile.
 func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
 	hnd := new(Handler)
 	h.Next() // consume directive name
@@ -169,202 +369,20 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 		}
 	}
 
-	err := parseFromCustomHelper(h, &hnd.Config)
+	err := hnd.UnmarshalCaddyfile(h.Dispenser)
+
 	return hnd, err
-}
-
-func parseFromCustomHelper(h caddyfileHelper, c *config.Config) (err error) {
-	for h.NextBlock(0) {
-		key := h.Val()
-		switch key {
-		case "headers":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "override_origin_cache_control":
-					c.Headers.OverrideOriginCacheControl, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "override_client_cache_control":
-					c.Headers.OverrideClientCacheControl, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown key configuration subkey %q", subKey)
-				}
-			}
-		case "timing":
-			if err := parseTimingConfig(h, &c.Timing); err != nil {
-				return err
-			}
-		case "status_timings", "status_timing":
-			args := h.RemainingArgs()
-			if len(args) == 0 {
-				return h.Errf("expected at least one HTTP status code")
-			}
-			var statusCodes []int
-			for _, arg := range args {
-				code, err := strconv.Atoi(arg)
-				if err != nil {
-					return h.Errf("invalid HTTP status code %q: %v", arg, err)
-				}
-				statusCodes = append(statusCodes, code)
-			}
-			var t config.StatusTimingConfig
-			if err = parseStatusTimingConfig(h, &t); err != nil {
-				return err
-			}
-			if c.StatusTimings == nil {
-				c.StatusTimings = make(map[int]config.StatusTimingConfig)
-			}
-			for _, code := range statusCodes {
-				c.StatusTimings[code] = t
-			}
-		case "etag":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "disable":
-					c.ETag.Disable, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "crc32":
-					c.ETag.CRC32, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "sha256":
-					c.ETag.SHA256, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown etag configuration subkey %q", subKey)
-				}
-			}
-		case "key":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "components":
-					c.Key.Components = h.RemainingArgs()
-				case "strip_query_params":
-					c.Key.StripQueryParams = h.RemainingArgs()
-				case "no_query_sort":
-					c.Key.NoQuerySort, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "no_hash":
-					c.Key.NoHash, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "fnv_hash":
-					c.Key.FNVHash, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown key configuration subkey %q", subKey)
-				}
-			}
-		case "entry_storage", "entries", "storage":
-			s, err := parseStorageConfig(h)
-			if err != nil {
-				return err
-			}
-			c.Storage = append(c.Storage, s)
-		case "metadata_storage", "metadata":
-			s, err := parseStorageConfig(h)
-			if err != nil {
-				return err
-			}
-			c.MetadataStorage = append(c.MetadataStorage, s)
-		case "group_data_storage", "group_data":
-			s, err := parseStorageConfig(h)
-			if err != nil {
-				return err
-			}
-			c.GroupDataStorage = append(c.GroupDataStorage, s)
-		case "cache_groups":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "disable":
-					c.Groups.Disable, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown groups configuration subkey %q", subKey)
-				}
-			}
-		case "refresh":
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "disable":
-					c.Refresh.Disable, err = parseBoolArg(h)
-					if err != nil {
-						return err
-					}
-				case "timeout":
-					c.Refresh.Timeout, err = parseDurationArg(h)
-					if err != nil {
-						return err
-					}
-				default:
-					return h.Errf("unknown refresh configuration subkey %q", subKey)
-				}
-			}
-		case "prometheus":
-			args := h.RemainingArgs()
-			if len(args) > 1 {
-				return h.Errf("invalid prometheus arguments: %v", args)
-			}
-			if len(args) == 1 {
-				c.Prometheus.Prefix = args[0]
-			}
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
-				switch subKey {
-				case "prefix":
-					var prefix string
-					if !h.Args(&prefix) {
-						return h.ArgErr()
-					}
-					c.Prometheus.Prefix = prefix
-				default:
-					return h.Errf("unknown prometheus configuration subkey %q", subKey)
-				}
-			}
-		default:
-			return h.Errf("unknown configuration option %q", key)
-		}
-	}
-
-	return nil
 }
 
 // parseBoolArg parses a boolean argument from the caddyfile.
 // If there are no args, it assumes the intended value is `true`.
-func parseBoolArg(h caddyfileHelper) (bool, error) {
-	args := h.RemainingArgs()
+func parseBoolArg(disp *caddyfile.Dispenser) (bool, error) {
+	args := disp.RemainingArgs()
 	if len(args) == 0 {
 		return true, nil
 	}
 	if len(args) > 1 {
-		return false, h.Errf("invalid boolean value: %v", args)
+		return false, disp.Errf("invalid boolean value: %v", args)
 	}
 	switch args[0] {
 	case "true", "yes", "on":
@@ -372,33 +390,33 @@ func parseBoolArg(h caddyfileHelper) (bool, error) {
 	case "false", "no", "off":
 		return false, nil
 	default:
-		return false, h.Errf("invalid boolean value: %q", args[0])
+		return false, disp.Errf("invalid boolean value: %q", args[0])
 	}
 }
 
-func parseDurationArg(h caddyfileHelper) (time.Duration, error) {
-	args := h.RemainingArgs()
+func parseDurationArg(disp *caddyfile.Dispenser) (time.Duration, error) {
+	args := disp.RemainingArgs()
 	if len(args) != 1 {
-		return 0, h.Errf("expected exactly one duration value, got %v", args)
+		return 0, disp.Errf("expected exactly one duration value, got %v", args)
 	}
 	d, err := time.ParseDuration(args[0])
 	if err != nil {
-		return 0, h.Errf("invalid duration value %q: %v", args[0], err)
+		return 0, disp.Errf("invalid duration value %q: %v", args[0], err)
 	}
 	return d, nil
 }
 
-func parseStatusTimingConfig(h caddyfileHelper, t *config.StatusTimingConfig) (err error) {
-	args := h.RemainingArgs()
+func parseStatusTimingConfig(disp *caddyfile.Dispenser, t *config.StatusTimingConfig) (err error) {
+	args := disp.RemainingArgs()
 	if len(args) > 0 {
 		t.TTL, err = time.ParseDuration(args[0])
 	}
-	nesting := h.Nesting()
-	for h.NextBlock(nesting) {
-		subKey := h.Val()
+	nesting := disp.Nesting()
+	for disp.NextBlock(nesting) {
+		subKey := disp.Val()
 		switch subKey {
 		case "ttl":
-			t.TTL, err = parseDurationArg(h)
+			t.TTL, err = parseDurationArg(disp)
 			if err != nil {
 				return err
 			}
@@ -407,86 +425,86 @@ func parseStatusTimingConfig(h caddyfileHelper, t *config.StatusTimingConfig) (e
 	return nil
 }
 
-func parseTimingConfig(h caddyfileHelper, t *config.TimingConfig) (err error) {
-	nesting := h.Nesting()
-	for h.NextBlock(nesting) {
-		subKey := h.Val()
+func parseTimingConfig(disp *caddyfile.Dispenser, t *config.TimingConfig) (err error) {
+	nesting := disp.Nesting()
+	for disp.NextBlock(nesting) {
+		subKey := disp.Val()
 		switch subKey {
 		case "ttl":
-			t.TTL, err = parseDurationArg(h)
+			t.TTL, err = parseDurationArg(disp)
 			if err != nil {
 				return err
 			}
 		case "max_stale":
-			t.MaxStale, err = parseDurationArg(h)
+			t.MaxStale, err = parseDurationArg(disp)
 			if err != nil {
 				return err
 			}
 		case "ttl_splay":
-			t.TTLSplay, err = parseDurationArg(h)
+			t.TTLSplay, err = parseDurationArg(disp)
 			if err != nil {
 				return err
 			}
 		case "stale_if_error":
-			t.StaleIfError, err = parseDurationArg(h)
+			t.StaleIfError, err = parseDurationArg(disp)
 			if err != nil {
 				return err
 			}
 		default:
-			return h.Errf("unknown timing configuration subkey %q", subKey)
+			return disp.Errf("unknown timing configuration subkey %q", subKey)
 		}
 	}
 	return nil
 }
 
-func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
+func parseStorageConfig(disp *caddyfile.Dispenser) (s config.StorageConfig, err error) {
 	var valStr string
-	args := h.RemainingArgs()
+	args := disp.RemainingArgs()
 	if len(args) < 1 || len(args) > 2 {
-		return s, h.Errf("expected one or two arguments for storage provider name, got %d: %v", len(args), args)
+		return s, disp.Errf("expected one or two arguments for storage provider name, got %d: %v", len(args), args)
 	}
 	providerName := args[0]
 	switch providerName {
 	case "files":
 		s.Files = &config.FilesConfig{}
 		if len(args) == 1 {
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
 				switch subKey {
 				case "storage_limit":
-					if !h.Args(&valStr) {
-						return s, h.ArgErr()
+					if !disp.Args(&valStr) {
+						return s, disp.ArgErr()
 					}
 					s.Files.StorageLimit, err = parseByteSize(valStr)
 					if err != nil {
-						return s, h.Errf("invalid storage_limit value %q: %v", valStr, err)
+						return s, disp.Errf("invalid storage_limit value %q: %v", valStr, err)
 					}
 				case "directory":
-					if !h.Args(&valStr) {
-						return s, h.ArgErr()
+					if !disp.Args(&valStr) {
+						return s, disp.ArgErr()
 					}
 					s.Files.Directory = filepath.Clean(valStr)
 				default:
-					return s, h.Errf("unknown files storage configuration subkey %q", subKey)
+					return s, disp.Errf("unknown files storage configuration subkey %q", subKey)
 				}
 			}
 		} else {
-			return s, h.Errf("unexpected argument %q for storage provider %q", args[1], providerName)
+			return s, disp.Errf("unexpected argument %q for storage provider %q", args[1], providerName)
 		}
 	case "otter", "in_memory":
 		s.Otter = &config.OtterConfig{}
 		if len(args) == 1 {
-			nesting := h.Nesting()
-			for h.NextBlock(nesting) {
-				subKey := h.Val()
+			nesting := disp.Nesting()
+			for disp.NextBlock(nesting) {
+				subKey := disp.Val()
 				switch subKey {
 				case "memory_limit":
-					if !h.Args(&valStr) {
-						return s, h.ArgErr()
+					if !disp.Args(&valStr) {
+						return s, disp.ArgErr()
 					}
 				default:
-					return s, h.Errf("unknown in_memory/otter storage configuration subkey %q", subKey)
+					return s, disp.Errf("unknown in_memory/otter storage configuration subkey %q", subKey)
 				}
 			}
 		} else {
@@ -494,32 +512,32 @@ func parseStorageConfig(h caddyfileHelper) (s config.StorageConfig, err error) {
 		}
 		s.Otter.MemoryLimit, err = parseByteSize(valStr)
 		if err != nil {
-			return s, h.Errf("invalid memory_limit value %q: %v", valStr, err)
+			return s, disp.Errf("invalid memory_limit value %q: %v", valStr, err)
 		}
 	case "valkey", "redis":
 		s.Valkey = &config.ValkeyConfig{}
 		if len(args) == 2 {
 			s.Valkey.Address = args[1]
 		}
-		nesting := h.Nesting()
-		for h.NextBlock(nesting) {
-			subKey := h.Val()
+		nesting := disp.Nesting()
+		for disp.NextBlock(nesting) {
+			subKey := disp.Val()
 			switch subKey {
 			case "address":
-				if !h.Args(&s.Valkey.Address) {
-					return s, h.ArgErr()
+				if !disp.Args(&s.Valkey.Address) {
+					return s, disp.ArgErr()
 				}
 			case "timeout":
-				s.Valkey.Timeout, err = parseDurationArg(h)
+				s.Valkey.Timeout, err = parseDurationArg(disp)
 				if err != nil {
 					return s, err
 				}
 			default:
-				return s, h.Errf("unknown valkey/redis storage configuration subkey %q", subKey)
+				return s, disp.Errf("unknown valkey/redis storage configuration subkey %q", subKey)
 			}
 		}
 	default:
-		return s, h.Errf("unknown storage provider %q", providerName)
+		return s, disp.Errf("unknown storage provider %q", providerName)
 	}
 	return s, nil
 }
