@@ -60,6 +60,9 @@ the [Caddy Plugin README](plugins/caddy/readme.md).
       `Cache-Group-Invalidation` response headers.
     - **Automatic Invalidation (RFC 9211 §4.4)**: Automatically marks entries and their `Vary`-linked variants fore
       revalidation upon successful unsafe HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`).
+- **Optional HTTP `PURGE` support**:
+    - Disabled by default,  as `PURGE` is not defined in any relevant RFC, and RFC-compliant-by-default is a core goal for mak-cache.
+    - Also includes a mechanism to define authorization rules if global public `PURGE` support is not desired.
 - **Configurable Behavior if Strict Compliance is Undesirable**:
     - Client `Cache-Control` can be ignored to prevent abuse from untrusted clients.
     - Origin `Cache-Control` can be ignored to override with desired cache and timing behavior.
@@ -311,6 +314,16 @@ func setupCache() (func(http.Handler) http.Handler, error) {
 				Timeout: 30 * time.Second,
 			},
 
+			// Optional HTTP PURGE support
+			Purge: config.PurgeConfig{
+				Enable: true,
+				AllowFuncs: []func(r *http.Request) (bool, error){
+					func(r *http.Request) (bool, error) {
+						return r.Header.Get("X-Purge-Token") == "secret", nil
+					},
+				},
+			},
+
 			// Prometheus metrics (also requires mak.WithPrometheusRegistrer)
 			Prometheus: config.PrometheusConfig{
 				Prefix: "my_service_cache",
@@ -372,6 +385,54 @@ if err := admin.InvalidateGroup(ctx, true, "example.com", "articles"); err != ni
 	// Returns storage.ErrNotFound if the group does not exist
 }
 ```
+
+---
+
+## HTTP `PURGE` Support
+
+`mak-cache` supports invalidating individual cached resources via the HTTP `PURGE` method. It is **disabled by default** (`Purge.Enable: false`), returning `403 Forbidden` for any `PURGE` request.
+
+When enabled, `mak-cache` checks `Purge.AllowFuncs`:
+- If `AllowFuncs` is empty or `nil`, **all** `PURGE` requests are allowed.
+- If one or more functions are provided, the request is allowed if **any** function returns `(true, nil)` (logical OR). Errors returned by an allow function are logged and treated as non-matching.
+
+A successful `PURGE` marks the cached entry's metadata with `NeedsRevalidation = true`, forcing the next request for that key to revalidate with the upstream origin.
+
+### JSON Response (`mak.PurgeResponse`)
+
+All `PURGE` requests receive a `Content-Type: application/json` response:
+
+```json
+{
+  "HTTP": 200,
+  "status": "purged",
+  "key": "1da3b6a6967c85e0e85ccb735a3bb77d"
+}
+```
+
+| HTTP Status | `status` Field | Meaning |
+|-------------|----------------|---------|
+| `200 OK` | `"purged"` | Matching cache entry was found and marked for revalidation. |
+| `404 Not Found` | `"Not Found"` | No cached metadata entry existed for the computed cache key. |
+| `403 Forbidden` | `"Forbidden"` | `Purge.Enable` is `false`, or no `AllowFuncs` matcher allowed the request. |
+
+### Go Configuration Example
+
+```go
+cfg := config.Config{
+	// ... storage and timing config ...
+	Purge: config.PurgeConfig{
+		Enable: true,
+		AllowFuncs: []func(r *http.Request) (bool, error){
+			func(r *http.Request) (bool, error) {
+				return r.Header.Get("X-Purge-Token") == "secret", nil
+			},
+		},
+	},
+}
+```
+
+> For Caddy users, the plugin exposes `purge` / `allow_purge` Caddyfile directives using native Caddy HTTP matchers. See the [Caddy Plugin README](plugins/caddy/readme.md#purge--allow_purge) for details.
 
 ---
 
@@ -452,8 +513,10 @@ Each configured storage provider also exports metrics scoped by storage role (`_
 | `ETag.CRC32`                         | `bool`                       | `false`                     | Use CRC32 for on-the-fly ETag calculation instead of MD5.                                                |
 | `ETag.SHA256`                        | `bool`                       | `false`                     | Use SHA256 for on-the-fly ETag calculation instead of MD5.                                               |
 | `Headers.OverrideOriginCacheControl` | `bool`                       | `false`                     | Overrides origin Cache-Control headers with configured timing (breaks RFC 9111).                         |
-| `Headers.OverrideClientCacheControl` | `bool`                       | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
-| `Prometheus.Prefix`                  | `string`                     | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |
+| `Headers.OverrideClientCacheControl` | `bool`                               | `false`                     | Overrides client request Cache-Control directives (breaks RFC 9111).                                     |
+| `Purge.Enable`                       | `bool`                               | `false`                     | Enables handling of HTTP `PURGE` requests to mark cached entries for revalidation.                       |
+| `Purge.AllowFuncs`                   | `[]func(*http.Request) (bool, error)`| `nil`                       | Request matcher functions authorizing `PURGE` (OR semantics). Allows all `PURGE` requests when empty.    |
+| `Prometheus.Prefix`                  | `string`                             | `""`                        | Metrics name prefix. Enables Prometheus metrics when non-empty and a `prometheus.Registerer` is set.     |
 
 > **Note on `sendfile(2)` (Filesystem Storage):** Cached entry bodies stored on disk are streamed via the underlying `*os.File` using `io.CopyBuffer`. When serving directly from filesystem storage over an unbuffered plain-TCP, Go can automatically use `sendfile(2)` on Linux/Unix to transfer the response body without copying it through userspace. Connections using TLS, HTTP/2, or response-wrapping middleware generally fall back to buffered copying.
 

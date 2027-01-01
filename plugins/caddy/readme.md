@@ -14,6 +14,8 @@ A high-performance HTTP caching module for [Caddy v2](https://caddyserver.com/) 
   - Aggressive coalescing of requests, storage fetches, and revalidation calls to upstream origins.
 - Detailed Prometheus metrics for cache and storage performance measurement
 - Native Caddy Admin API endpoints for inspecting and invalidating cached resources and RFC 9875 cache groups
+- Optional HTTP `PURGE` support, with Caddy matcher-based authorization
+  - As `PURGE` is not defined in any relevant RFC, and RFC-compliant-by-default is a core goal for mak-cache, `PURGE` is disabled by default.
 
 Benchmarked against Souin, Varnish, and NGINX. Proven in production. Performance under load compares very favorably to Souin and the Souin-based `caddyserver/cache-handler` plugin, offering significantly reduced memory overhead and stable latencies in-line with industry standard enterprise caching proxies, with minimal configuration and all RFC features supported out-of-the-box.
 
@@ -123,6 +125,11 @@ mak_cache [optional_profile_name] {
     headers {
         override_origin_cache_control [bool]
         override_client_cache_control [bool]
+    }
+
+    purge {
+        disable
+        require <matcher...>
     }
 
     prometheus [prefix]
@@ -249,6 +256,40 @@ Controls HTTP entity tag processing:
 Adjusts header evaluation and HTTP specification compliance:
 - `override_origin_cache_control [bool]`: Force configured cache TTL and timing even if origin returns `no-cache`, `no-store`, or `private`. *(Warning: breaks RFC 9111 compliance).*
 - `override_client_cache_control [bool]`: Ignore client-side cache bypass directives such as `no-cache` or `max-age=0`. *(Warning: breaks RFC 9111 compliance).*
+
+#### `purge` / `allow_purge`
+Enables and restricts invalidation of individual cached resources via the HTTP `PURGE` method (disabled by default). Declaring `purge` (or its alias `allow_purge`) enables `PURGE` handling unless `disable` is specified inside the block:
+- `disable`: Explicitly disables HTTP `PURGE` handling (takes no argument).
+- `require <matcher...>`: Authorizes `PURGE` requests using any standard Caddy HTTP matcher (e.g., `header`, `remote_ip`, `client_ip`). Multiple `require` directives are evaluated with **OR** semantics—a request is allowed if it matches any configured matcher set. If no `require` directives are specified while `purge` is enabled, **all** `PURGE` requests are allowed.
+
+```Caddyfile
+purge {
+    require header X-Purge-Token secret
+    require remote_ip 127.0.0.1 10.0.0.0/8
+}
+```
+
+To allow all `PURGE` requests without restriction:
+```Caddyfile
+purge
+```
+
+Every `PURGE` request receives a JSON response (`Content-Type: application/json`):
+```json
+{
+  "HTTP": 200,
+  "status": "purged",
+  "key": "1da3b6a6967c85e0e85ccb735a3bb77d"
+}
+```
+- `200 OK` (`"status": "purged"`): Entry was found and marked for revalidation on the next request.
+- `404 Not Found` (`"status": "Not Found"`): No cached entry matched the computed cache key.
+- `403 Forbidden` (`"status": "Forbidden"`): `PURGE` is disabled or no `require` matcher matched the request.
+
+Example request:
+```shell
+curl -s -X PURGE -H "X-Purge-Token: secret" https://api.example.com/items/123
+```
 
 #### `prometheus`
 Enables Prometheus metric instrumentation using Caddy's built-in Prometheus registry (`ctx.GetMetricsRegistry()`):
@@ -417,6 +458,11 @@ api.example.com {
 
         etag {
             sha256 true
+        }
+
+        # Allow HTTP PURGE only with a shared token header
+        purge {
+            require header X-Purge-Token {$PURGE_TOKEN}
         }
     }
 
