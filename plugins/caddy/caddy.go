@@ -268,7 +268,7 @@ func (h *Handler) UnmarshalCaddyfile(disp *caddyfile.Dispenser) (err error) {
 				switch subKey {
 				case "disable":
 					c.Purge.Enable = false
-				case "require":
+				case "allow_for":
 					var matcherSetRaw caddy.ModuleMap
 					matcherSetRaw, err = caddyhttp.ParseCaddyfileNestedMatcherSet(disp)
 					if err != nil {

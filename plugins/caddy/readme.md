@@ -129,7 +129,7 @@ mak_cache [optional_profile_name] {
 
     purge {
         disable
-        require <matcher...>
+        allow_for <matcher...>
     }
 
     prometheus [prefix]
@@ -260,12 +260,12 @@ Adjusts header evaluation and HTTP specification compliance:
 #### `purge` / `allow_purge`
 Enables and restricts invalidation of individual cached resources via the HTTP `PURGE` method (disabled by default). Declaring `purge` (or its alias `allow_purge`) enables `PURGE` handling unless `disable` is specified inside the block:
 - `disable`: Explicitly disables HTTP `PURGE` handling (takes no argument).
-- `require <matcher...>`: Authorizes `PURGE` requests using any standard Caddy HTTP matcher (e.g., `header`, `remote_ip`, `client_ip`). Multiple `require` directives are evaluated with **OR** semantics—a request is allowed if it matches any configured matcher set. If no `require` directives are specified while `purge` is enabled, **all** `PURGE` requests are allowed.
+- `allow_for <matcher...>`: Authorizes `PURGE` requests using any standard Caddy HTTP matcher (e.g., `header`, `remote_ip`, `client_ip`). Multiple `allow_for` directives are evaluated with **OR** semantics—a request is allowed if it matches any configured matcher set. If no `allow_for` directives are specified while `purge` is enabled, **all** `PURGE` requests are allowed.
 
 ```Caddyfile
 purge {
-    require header X-Purge-Token secret
-    require remote_ip 127.0.0.1 10.0.0.0/8
+    allow_for header X-Purge-Token secret
+    allow_for remote_ip 127.0.0.1 10.0.0.0/8
 }
 ```
 
@@ -284,7 +284,7 @@ Every `PURGE` request receives a JSON response (`Content-Type: application/json`
 ```
 - `200 OK` (`"status": "purged"`): Entry was found and marked for revalidation on the next request.
 - `404 Not Found` (`"status": "Not Found"`): No cached entry matched the computed cache key.
-- `403 Forbidden` (`"status": "Forbidden"`): `PURGE` is disabled or no `require` matcher matched the request.
+- `403 Forbidden` (`"status": "Forbidden"`): `PURGE` is disabled or no `allow_for` matcher matched the request.
 
 Example request:
 ```shell
@@ -462,7 +462,7 @@ api.example.com {
 
         # Allow HTTP PURGE only with a shared token header
         purge {
-            require header X-Purge-Token {$PURGE_TOKEN}
+            allow_for header X-Purge-Token {$PURGE_TOKEN}
         }
     }
 
