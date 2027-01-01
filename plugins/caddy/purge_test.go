@@ -28,13 +28,13 @@ func decodePurgeResponse(t *testing.T, rec *httptest.ResponseRecorder) mak.Purge
 }
 
 func TestUnmarshalCaddyfile_Purge(t *testing.T) {
-	t.Run("enable with require header matcher", func(t *testing.T) {
+	t.Run("enable with allow_for header matcher", func(t *testing.T) {
 		input := `mak_cache {
 			storage otter {
 				memory_limit 10MB
 			}
 			purge {
-				require header X-Purge-Token secret
+				allow_for header X-Purge-Token secret
 			}
 		}`
 
@@ -107,7 +107,7 @@ func TestHandler_PurgeWithHeaderMatcher(t *testing.T) {
 			disable true
 		}
 		purge {
-			require header X-Purge-Token secret
+			allow_for header X-Purge-Token secret
 		}
 	}`
 
